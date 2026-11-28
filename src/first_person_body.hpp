@@ -22,6 +22,7 @@ inline freecamerabody::Transition cameraTransition;
 // the identity/serial-validated entity and safe reader, never the class map.
 inline std::atomic<int> flagsOffset{-1},originOffset{-1},velocityOffset{-1},probeShoulder{-1};
 inline std::atomic<unsigned> cosmeticGeneration{0};
+inline std::atomic<CompatibilityMode> frameCompatibility{CompatibilityMode::Off};
 inline void clear() noexcept{
  worldBodyActive=false;validatedLocal=false;currentHandle=0xffffffffu;currentEpoch=0;localBase=0;localTick=0;flagsOffset=-1;originOffset=-1;velocityOffset=-1;probeShoulder=-1;
 }
@@ -65,6 +66,10 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
  // real networked CTerrorPlayer at its original position. Do not classify
  // detached camera distance as third-person view.
  const auto cfg=std::atomic_load(&options);
+ if(frameCompatibility.load()!=cfg->compatibilityMode){
+  viewcompat::reset();++cosmeticGeneration;frameCompatibility.store(cfg->compatibilityMode);
+ }
+ const bool compat=compatibilityEnabled(cfg->compatibilityMode);
  flagsOffset=-1;originOffset=-1;velocityOffset=-1;
  for(const auto& pair:source_entities::classes)if(pair.second.name=="CTerrorPlayer"&&pair.second.schema){
   const auto& fields=pair.second.fields;
@@ -77,10 +82,10 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
   break;
  }
  const auto actualShoulder=viewcompat::readShoulder();probeShoulder=actualShoulder?(*actualShoulder?1:0):-1;
- const auto shoulder=(freeCameraRequested&&cfg->thirdPersonCompatibility)?
+ const auto shoulder=(freeCameraRequested&&compat)?
     viewcompat::readShoulder():std::optional<bool>{};
  const auto bodyMode=freecamerabody::choose(freeCameraRequested,
-                                            cfg->thirdPersonCompatibility,shoulder);
+                                            compat,shoulder);
  if(bodyMode!=freecamerabody::Mode::NormalView){
   viewcompat::shoulderValue=shoulder?(*shoulder?1:0):-1;
   viewcompat::horizontalUnits=-1;viewcompat::eyeHeightUnits=-1;
@@ -91,14 +96,16 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
    clear();status=u8"FreeCamera：原生第三人称绘制";return;
   }
   viewcompat::status="FreeCamera: world-anchored local player, no camera distance test";
- }else if(cfg->thirdPersonCompatibility){
+ }else if(compat){
   // Normal game view retains all existing compatibility behavior.
   auto origin=viewcompat::freshLocalOrigin(entry.entity);
   if(!origin && frame->tick+75>=camera.tick)origin=actor->networkOrigin;
   const auto viewed=viewcompat::detectAndCommit(camera,origin);
   viewcompat::status=viewed==viewcompat::Mode::First?"第一人称：身体显示已启用":
-      viewed==viewcompat::Mode::Third?"第三人称：恢复原生绘制":
-      "视角状态不明确：等待确认";
+      viewed==viewcompat::Mode::Third?(cfg->compatibilityMode==CompatibilityMode::Loose?
+        "第三人称：原生门控持续放行，不修改模型":"第三人称：恢复原生绘制"):
+      (cfg->compatibilityMode==CompatibilityMode::Loose?
+        "视角状态不明确：原生门控持续放行，不修改模型":"视角状态不明确：等待确认");
  }else if(viewcompat::mode.load(std::memory_order_acquire)!=viewcompat::Mode::Unknown){
   viewcompat::reset();viewcompat::status="视角兼容已关闭";
  }
@@ -108,12 +115,12 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
  // even when the Studio cosmetic gate refused to alter the bones. That
  // exposed local model draws which should remain owned by native rendering.
  // Do this only on the post-render game callback, never from a Studio draw.
- if(!visibility::allowNativeGate(bodyMode,cfg->thirdPersonCompatibility,
+ if(!visibility::allowNativeGate(bodyMode,cfg->compatibilityMode,
        viewcompat::mode.load(std::memory_order_acquire),probeShoulder.load())){
   worldBodyActive=false;
   if(native::disable()){
    gate.succeeded=true;
-   status=cfg->thirdPersonCompatibility?
+   status=compat?
      u8"视角未确认为第一人称：原生 DrawModel 门控已恢复":
      u8"明确第三人称：原生 DrawModel 门控已恢复";
   }else status=native::state.load();

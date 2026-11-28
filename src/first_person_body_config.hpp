@@ -13,9 +13,17 @@ struct ModelProfile {
 inline bool validModelKey(const std::string& name){
  return !name.empty()&&name.size()<=180&&std::all_of(name.begin(),name.end(),[](unsigned char c){return c>=32 && c!=127;});
 }
+enum class CompatibilityMode { Off, Strict, Loose };
+inline bool compatibilityEnabled(CompatibilityMode mode) noexcept {return mode!=CompatibilityMode::Off;}
+inline const char* compatibilityLabel(CompatibilityMode mode) noexcept {
+ switch(mode){case CompatibilityMode::Strict:return "strict";case CompatibilityMode::Loose:return "loose";default:return "off";}
+}
+inline const char* compatibilityMenuLabel(CompatibilityMode mode) noexcept {
+ switch(mode){case CompatibilityMode::Strict:return u8"第三人称视角兼容：[严格]";case CompatibilityMode::Loose:return u8"第三人称视角兼容：[宽松]";default:return u8"第三人称视角兼容：[关闭]";}
+}
 struct Settings {
  bool enabled=false,hideHead=true,hideArms=true;
- bool thirdPersonCompatibility=false; // Optional view-mode compatibility, off by default.
+ CompatibilityMode compatibilityMode=CompatibilityMode::Off;
  // User-adjusted view preset, not a universal per-model calibration.
  bool dynamicAnchor=true,followCameraYaw=true;
  float forward=-13.f,right=-1.f,up=-1.f,step=1;
@@ -73,8 +81,17 @@ template<class Json> Settings readSettings(const Json& root){
  auto readFloat=[&](const char* key,float& value){auto v=it->find(key);if(v!=it->end()&&v->is_number())value=v->template get<float>();};
  readBool("enabled",s.enabled);
  // Read the retired key first; the neutral name takes priority when both exist.
- readBool("tltpvCompatibility",s.thirdPersonCompatibility);
- readBool("thirdPersonCompatibility",s.thirdPersonCompatibility);
+ bool legacyCompatibility=false;
+ readBool("tltpvCompatibility",legacyCompatibility);
+ readBool("thirdPersonCompatibility",legacyCompatibility);
+ s.compatibilityMode=legacyCompatibility?CompatibilityMode::Strict:CompatibilityMode::Off;
+ auto mode=it->find("thirdPersonCompatibilityMode");
+ if(mode!=it->end()&&mode->is_string()){
+  auto value=mode->template get<std::string>();
+  if(value=="strict")s.compatibilityMode=CompatibilityMode::Strict;
+  else if(value=="loose")s.compatibilityMode=CompatibilityMode::Loose;
+  else if(value=="off")s.compatibilityMode=CompatibilityMode::Off;
+ }
  readBool("hideHead",s.hideHead);readBool("hideArms",s.hideArms);
  readBool("dynamicAnchor",s.dynamicAnchor);readBool("followCameraYaw",s.followCameraYaw);
  readFloat("forward",s.forward);
@@ -102,7 +119,8 @@ template<class Json> void writeSettings(Json& root,const Settings& settings){
   array.push_back(Json{{"model",p.model},{"checksum",p.checksum},{"forward",p.forward},
    {"right",p.right},{"up",p.up},{"yaw",p.yaw}});
  root["firstPersonBody"]=Json{{"enabled",s.enabled},
-  {"thirdPersonCompatibility",s.thirdPersonCompatibility},
+  {"thirdPersonCompatibility",compatibilityEnabled(s.compatibilityMode)},
+  {"thirdPersonCompatibilityMode",compatibilityLabel(s.compatibilityMode)},
   {"hideHead",s.hideHead},{"hideArms",s.hideArms},
   {"dynamicAnchor",s.dynamicAnchor},{"followCameraYaw",s.followCameraYaw},
   {"forward",s.forward},{"right",s.right},
@@ -117,7 +135,8 @@ inline bool adjust(Settings& s,std::uintptr_t id){
  case 882:s.step=s.step==.5f?1.f:s.step==1.f?5.f:.5f;break;
  case 883:s.forward=s.right=s.up=0;break;
  case 884:s.hideHead=!s.hideHead;break;case 885:s.hideArms=!s.hideArms;break;
- case 886:s.thirdPersonCompatibility=!s.thirdPersonCompatibility;break;
+ case 886:s.compatibilityMode=s.compatibilityMode==CompatibilityMode::Off?CompatibilityMode::Strict:
+     s.compatibilityMode==CompatibilityMode::Strict?CompatibilityMode::Loose:CompatibilityMode::Off;break;
  case 887:s.dynamicAnchor=!s.dynamicAnchor;break;
  case 888:s.followCameraYaw=!s.followCameraYaw;break;
  case 889:s.fallbackEyeHeight+=1;break;case 890:s.fallbackEyeHeight-=1;break;

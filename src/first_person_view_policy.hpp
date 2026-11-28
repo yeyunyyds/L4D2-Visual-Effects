@@ -17,6 +17,7 @@ struct Input {
 struct Decision {
  bool full=false,earlyHead=false,stationary=false,detached=false;
  float originMotion=-1,relativeGrowth=0,originMotionXY=-1;
+ bool recentDescent=false;
  const char* reason="unverified";
 };
 struct Gate {
@@ -29,7 +30,7 @@ struct Gate {
  static constexpr std::uint64_t MotionWindow=80,ResumeDelay=80;
  bool allowed=false,pending=false,detached=false,above=false,early=false;
  bool haveWindow=false,haveHead=false,approaching=false;
- std::uint64_t since=0,last=0,windowTick=0,headTick=0;
+ std::uint64_t since=0,last=0,windowTick=0,headTick=0,descentAt=0;
  Vec3 windowOrigin{},windowRelative{};
  float motion=-1,growth=0,priorHead=0,horizontalMotion=-1;
  bool stationary=false;
@@ -43,14 +44,20 @@ struct Gate {
   const bool head=in.headKnown&&std::isfinite(in.headDistance)&&in.headDistance>=0;
   Vec3 rel=origin?in.camera-in.origin:Vec3{};
   const float xy=std::hypot(rel.x,rel.y);
-  bool retainHeight=false;
+  bool retainHeight=false,recentDescent=false;
   float horizontalEvidence=-1;
   if(origin){
    // Keep height retention conservative when recent observations are missing.
-   if(!recent)horizontalMotion=-1;
+   if(!recent){horizontalMotion=-1;descentAt=0;}
    if(!haveWindow){haveWindow=true;windowTick=in.tick;windowOrigin=in.origin;windowRelative=rel;}
    // Observe accumulated displacement, not consecutive equal samples.
    float partialXY=std::hypot(in.origin.x-windowOrigin.x,in.origin.y-windowOrigin.y);
+   // Keep descent evidence through the first grounded samples; the
+   // historical log's velocity field was unavailable and ground flags had
+   // already changed when camera height overshot. Use live origin history.
+   if(recent&&in.tick-windowTick<=2*MotionWindow&&
+      windowOrigin.z-in.origin.z>StillTolerance)descentAt=in.tick;
+   recentDescent=recent&&descentAt&&in.tick>=descentAt&&in.tick-descentAt<=MotionWindow;
    if(in.tick-windowTick>=MotionWindow){
     horizontalMotion=recent&&in.tick-windowTick<=2*MotionWindow?partialXY:-1.f;
     motion=dango::length(in.origin-windowOrigin);
@@ -60,19 +67,18 @@ struct Gate {
     windowTick=in.tick;windowOrigin=in.origin;windowRelative=rel;partialXY=0.f;
    }
    if(xy<=HorizontalEnter)detached=false;
-   // A fixed-position interaction cannot by itself produce horizontal
-   // entity motion. Only exempt the height exit for an established first
-   // person view, with positive motion and near-origin camera geometry.
+   // Exempt only the bounded height exit for an established first-person
+   // view, with positive horizontal or recent downward entity motion.
    horizontalEvidence=recent&&in.tick-windowTick<MotionWindow?
        std::fmax(horizontalMotion,partialXY):horizontalMotion;
    if(!recent)horizontalEvidence=-1;
    retainHeight=allowed&&!above&&in.shoulder==0&&
-       horizontalEvidence>StillTolerance&&xy<=HorizontalEnter&&
+       (horizontalEvidence>StillTolerance||recentDescent)&&xy<=HorizontalEnter&&
        rel.z>HeightExit&&rel.z<=MovingHeightLimit;
    if(rel.z>HeightExit&&!retainHeight)above=true;
    if(rel.z<=HeightEnter)above=false;
   }else{
-   haveWindow=false;stationary=false;motion=-1;growth=0;horizontalMotion=-1;
+   haveWindow=false;stationary=false;motion=-1;growth=0;horizontalMotion=-1;descentAt=0;
    // Do not clear positive evidence just because a read failed.
   }
   // Head proximity is independent of the full-body resume delay. A returning
@@ -88,7 +94,7 @@ struct Gate {
   }else{haveHead=false;approaching=false;early=false;}
   Decision out{};
   out.stationary=stationary;out.originMotion=motion;out.relativeGrowth=growth;out.detached=detached;
-  out.originMotionXY=horizontalEvidence;
+  out.originMotionXY=horizontalEvidence;out.recentDescent=recentDescent;
   const char* block=nullptr;
   if(in.shoulder==1)block="shoulder";
   else if(above)block="origin-height";
@@ -96,7 +102,7 @@ struct Gate {
   else if(eye&&in.eyeDistance>=EyeExit)block="eye-distance";
   else if(!eye&&!in.fallbackFirst)block="unverified";
   if(block){allowed=pending=false;out.reason=block;}
-  else if(allowed){out.full=true;out.reason=retainHeight?"horizontal-retain":"first";}
+  else if(allowed){out.full=true;out.reason=retainHeight?(horizontalEvidence>StillTolerance?"horizontal-retain":"descent-retain"):"first";}
   else if((eye&&in.eyeDistance>EyeEnter)||(origin&&rel.z>HeightEnter)){pending=false;out.reason="hysteresis";}
   else{
    if(!pending){pending=true;since=in.tick;}

@@ -1,7 +1,7 @@
 name: L4D2Visual v1.1.2 candidate build
 on:
   push:
-    branches: [main]
+    branches: [main, fix/fpb-compatibility-tiers]
     paths-ignore:
       - '.github/workflows/finalize-v1.1.0.yml'
       - '.github/workflows/finalize-v1.1.1.yml'
@@ -52,6 +52,7 @@ jobs:
               assert b"L4D2Visual 1.1.2" in dll
               cfg=json.loads(z.read("bin/neko/plugins/L4D2Visual/hud.json"))
               assert cfg["firstPersonBody"]["enabled"] is False
+              assert cfg["firstPersonBody"]["thirdPersonCompatibilityMode"] == "off"
               assert "dynamicAnchor2" not in cfg["firstPersonBody"]
               assert b"fpb-view.1" not in dll
               assert cfg["tankPrediction"]["enabled"] is False

@@ -19,7 +19,7 @@ inline std::optional<std::string> page(std::uintptr_t id){
  if(id!=860&&id!=863&&id!=864&&id!=865)return std::nullopt;
 if(id==860){auto s=std::atomic_load(&visual::firstperson::options);return "\"第一人称身体 · 设置\" {"+
   item(s->enabled?u8"身体渲染：[开]":u8"身体渲染：[关]",861)+
-  item(s->thirdPersonCompatibility?u8"第三人称视角兼容：[开]":u8"第三人称视角兼容：[关]",886)+
+  item(firstperson::compatibilityMenuLabel(s->compatibilityMode),886)+
   item(s->hideHead?u8"头部骨骼隐藏：[开]":u8"头部骨骼隐藏：[关]",884)+
   item(s->hideArms?u8"第三人称手臂隐藏：[开]":u8"第三人称手臂隐藏：[关]",885)+
   item(s->dynamicAnchor?u8"动态身体定位 [开] · 校准":u8"动态身体定位 [关] · 校准",865)+
@@ -94,8 +94,12 @@ inline bool action(std::uintptr_t id){
  if(id>=876&&id<=893){
   auto s=*std::atomic_load(&visual::firstperson::options);
   if(visual::firstperson::adjust(s,id)){
-   if(id==886||id==887){++firstperson::cosmeticGeneration;note(id==886?(s.thirdPersonCompatibility?"FPB_COMPAT ON":"FPB_COMPAT OFF"):(s.dynamicAnchor?"FPB_DYNAMIC ON":"FPB_DYNAMIC OFF"));}
    std::atomic_store(&visual::firstperson::options,std::make_shared<const visual::firstperson::Settings>(s));
+   if(id==886||id==887){
+    ++firstperson::cosmeticGeneration;
+    note(id==886?std::string("FPB_COMPAT ")+firstperson::compatibilityLabel(s.compatibilityMode):
+        (s.dynamicAnchor?"FPB_DYNAMIC ON":"FPB_DYNAMIC OFF"));
+   }
    saveMessage=u8"第一人称身体设置已更新，尚未保存";
    return true;
   }

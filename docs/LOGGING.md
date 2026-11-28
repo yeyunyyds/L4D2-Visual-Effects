@@ -67,3 +67,5 @@ body diagnostics page shows the committed first/third-person state and camera
 observation values. Info-level logs record confirmed view transitions rather
 than each transient camera sample. An unresolved view state leaves native
 character rendering in place.
+
+FPB_VIEW and FPB_DISTANCE also report `compatMode=off|strict|loose` and `recentDescent=0|1`; `reason=descent-retain` identifies strict bounded height retention based on recent downward local entity-origin displacement.

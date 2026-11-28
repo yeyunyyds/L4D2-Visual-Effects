@@ -54,11 +54,47 @@ int main(){
  // Once the completed movement window is stationary, the exemption ends.
  assert(flat.update(at(260,4,0,1,67,9)).full);
  assert(!flat.update(at(340,4,0,1,67,9)).full);
- // Vertical-only movement must NOT qualify as horizontal movement.
+ // Pure vertical descent qualifies only for the bounded height exception.
  Gate vertical;
  vertical.update(at(100,0,30,0,44,15));
  assert(vertical.update(at(180,0,20,0,47,13)).full);
- assert(!vertical.update(at(196,0,2,0,67,9)).full);
+ d=vertical.update(at(196,0,2,0,67,9));
+ assert(d.full&&d.recentDescent&&d.originMotionXY<=.75f);
+ assert(vertical.update(at(212,0,0,0,67,9)).full);
+ assert(vertical.update(at(244,0,0,0,63,5)).full);
+ // Pure rise does not qualify; stale/missing descent must not be reused.
+ Gate rise;
+ rise.update(at(100,0,0,0,44,15));
+ assert(rise.update(at(180,0,10,0,47,13)).full);
+ assert(!rise.update(at(196,0,28,0,67,9)).full);
+ Gate stale;
+ stale.update(at(100,0,30,0,44,15));
+ assert(stale.update(at(180,0,20,0,47,13)).full);
+ assert(stale.update(at(196,0,0,0,62,4)).full);
+ assert(stale.update(at(260,0,0,0,62,4)).full);
+ assert(stale.update(at(340,0,0,0,62,4)).full);
+ assert(!stale.update(at(356,0,0,0,67,9)).full);
+ // Reproduce the approximate reported near-vertical landing sequence.
+ Gate landing;
+ landing.update(at(100,0,1329.336f,0,43.311f,7));
+ assert(landing.update(at(180,0,1329.336f,0,43.311f,7)).full);
+ assert(landing.update(at(242,0,1319.364f,0,43.205f,7)).full);
+ d=landing.update(at(304,0,1286.089f,1.49f,66.238f,7.323f));
+ assert(d.full&&d.recentDescent);
+ assert(landing.update(at(367,0,1284.972f,1.49f,63.501f,7)).full);
+ // All existing hard exits apply even when descent evidence is present.
+ for(int scenario=0;scenario<5;++scenario){
+  Gate fall;
+  fall.update(at(100,0,30,0,44,15));
+  assert(fall.update(at(180,0,20,0,47,13)).full);
+  auto sample=at(196,0,2,1,67,9);
+  if(scenario==0)sample.shoulder=1;
+  if(scenario==1)sample.camera.x=sample.origin.x+4;
+  if(scenario==2)sample.camera.z=sample.origin.z+71;
+  if(scenario==3)sample.eyeDistance=28;
+  if(scenario==4)sample.shoulder=-1;
+  assert(!fall.update(sample).full);
+ }
  // Hard exits and existing re-entry hysteresis remain unchanged.
  for(int scenario=0;scenario<6;++scenario){
   Gate guard;

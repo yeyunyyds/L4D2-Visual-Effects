@@ -138,14 +138,15 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
  static thread_local bool wasDebug=false;
  static thread_local std::uint64_t lastSecondaryTrace=0;
  static thread_local unsigned gateGeneration=0;
+ static thread_local CompatibilityMode lastCompatibility=CompatibilityMode::Off;
  static thread_local std::uint32_t gateEpoch=0,gateHandle=0xffffffffu,gateChecksum=0;
  const auto requestedGeneration=cosmeticGeneration.load();
  const bool fpbDebug=visual::logging::periodicDebugEnabled();
  // Info fast path: do not clear recorder strings on every Studio draw.
  if(fpbDebug!=wasDebug){recorder.reset();cameraLogState=0;wasDebug=fpbDebug;}
- if(gateGeneration!=requestedGeneration){
+ if(gateGeneration!=requestedGeneration||lastCompatibility!=settings->compatibilityMode){
   distanceGate.reset();tracking.reset();cameraGap.reset();mainView.reset();alignment.reset();retainedAt=0;
-  gateGeneration=requestedGeneration;
+  gateGeneration=requestedGeneration;lastCompatibility=settings->compatibilityMode;
  }
  dango::GameCameraFrame measuredFrame{};dango::CameraPose measuredPose{};
  dynamic::Rig measuredRig{};distanceprobe::Sample measured{};
@@ -171,7 +172,7 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
  // With third-person compatibility disabled the committed camera mode is
  // intentionally Unknown. Use positive same-draw evidence for pass isolation
  // without changing the user's compatibility/visibility policy.
- const bool committedFirst=!ctx.options->thirdPersonCompatibility||
+ const bool committedFirst=!compatibilityEnabled(settings->compatibilityMode)||
      viewcompat::mode.load(std::memory_order_acquire)==viewcompat::Mode::First;
  const bool observedFirst=measuredCamera&&measured.view.evidence==viewcompat::Mode::First;
  const bool secondaryPass=measuredCamera&&mainView.isSecondary(
@@ -200,10 +201,11 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
     measuredPose.eye,ctx.camera->epoch,ctx.handle,studio->checksum,wallNow);
  }
  const auto tick=measuredCamera?measuredFrame.tick:wallNow;
- const bool compatibility=settings->thirdPersonCompatibility;
+ const auto compatibilityMode=settings->compatibilityMode;
+ const bool compatibility=compatibilityEnabled(compatibilityMode);
  viewpolicy::Decision decision{};
  bool retainedCamera=false;
- if(compatibility){
+ if(compatibilityMode==CompatibilityMode::Strict){
   if(measuredCamera){
    decision=distanceGate.update({
     measured.originKnown,measured.eyeKnown,measured.headKnown,
@@ -225,7 +227,13 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
   }
  }else{
   distanceGate.reset();cameraGap.reset();
-  decision.full=true;decision.reason="compat-off";
+  if(compatibilityMode==CompatibilityMode::Loose){
+   // Historical b81d8ec4: the committed frame view is the only compatibility
+   // decision; no draw-distance gate, early head, or 80ms Studio re-entry.
+   decision.full=frameCompatibility.load()==compatibilityMode&&
+       visibility::allowLooseCosmetics(viewcompat::mode.load(std::memory_order_acquire));
+   decision.reason=decision.full?"loose-first":"loose-native";
+  }else{decision.full=true;decision.reason="compat-off";}
  }
  if(fpbDebug){
   // Log only transitions: an unretained invalid camera draw is diagnostically
@@ -252,7 +260,7 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
    else ++headRejected;
   }else headStatus=u8"原生头部保留";
   armStatus=u8"原生双臂保留";offsetStatus=u8"原生位置保留";
-  if(fpbDebug&&measuredCamera)recorder.record(measured,*studio,decision,tick,ctx.camera->epoch,ctx.handle,compatibility,path,false,headApplied,false,false,applied,appliedYaw);
+  if(fpbDebug&&measuredCamera)recorder.record(measured,*studio,decision,tick,ctx.camera->epoch,ctx.handle,compatibilityMode,path,false,headApplied,false,false,applied,appliedYaw);
   original(partChanged?temporary:bones,origin);return;
  }
  // Alignment is chosen for the verified main-view sequence, never for an
@@ -349,7 +357,7 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
  }else{headStatus=u8"头部分支隐藏关闭";armStatus=u8"双臂分支隐藏关闭";}
  if(!dynamicMoved&&moved){path="manual";applied=shift;haveApplied=true;}
  else if(!moved&&partChanged)path="parts-only";
- if(fpbDebug&&measuredCamera)recorder.record(measured,*studio,decision,tick,ctx.camera->epoch,ctx.handle,compatibility,path,haveApplied,headApplied,leftArmApplied,rightArmApplied,applied,appliedYaw);
+ if(fpbDebug&&measuredCamera)recorder.record(measured,*studio,decision,tick,ctx.camera->epoch,ctx.handle,compatibilityMode,path,haveApplied,headApplied,leftArmApplied,rightArmApplied,applied,appliedYaw);
  dango::Vec3 shiftedOrigin=origin+shift;
  original((moved||partChanged)?temporary:bones,shiftedOrigin);
 }
