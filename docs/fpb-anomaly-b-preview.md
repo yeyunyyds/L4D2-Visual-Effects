@@ -1,3 +1,6 @@
 # Anomaly B native-view preview
 
 Independent v1.1.2 preview. No writes to camera state. Uses SHA-verified CInput CAM_IsThirdPerson(-1), verifies object table, slot and entry bytes; legacy shoulder fallback if unavailable. Raw shoulder, native third and effective third are distinct in view and distance logs. All legacy probeShoulder consumers receive effective third; geometry and latch unchanged. Native method is a game-thread call (not a direct field read). Test in offline/local game: firstperson then c_thirdpersonshoulder 1, compare Off/Strict/Loose; thirdperson, shoulder 0, wall collision, interactions, landing, FreeCamera, map transitions, shutdown. Restore console CVar. Do not install together with anomaly A preview; backup hud.json. Static/unit/compile verification is not in-game validation.
+
+## B2 correction
+The live CCSInput singleton is initialized at client+0x50d5f0 with final vtable RVA 0x5a3b7c at +0x50d5ff; slot 30 is unchanged. B1 incorrectly validated the CInput base construction table 0x575764, so the log showed nativeThird=-1 throughout. B2 keeps all view policy unchanged and logs FPB_NATIVE_VIEW on validation/result transitions, even at Info. Static verification only; test the actual native query before interpreting the fix as successful.

@@ -39,23 +39,42 @@ inline bool verifyClient() noexcept {
  return true;
 }
 inline std::optional<bool> readNativeThirdPerson() noexcept {
- if(!verifyClient())return std::nullopt;
- const auto base=std::uintptr_t(source_camera::clientModule);
- auto& reader=source_entities::reader;
+ // Report transitions only, including the exact reason for legacy fallback.
+ // Game-thread only; never call an unexpected virtual target.
+ static int previous=-99;
  std::uint32_t input=0,table=0,query=0;
- // CInput global, original vtable and CAM_IsThirdPerson(-1), verified in
- // client 4d01ed... . -1 resolves the active split-screen slot natively and
- // preserves the special playercontrolledzombies return semantics.
- if(!reader.read(std::uint32_t(base+0x6e2f04),&input,4)||!input||
-    !reader.read(input,&table,4)||table!=base+0x575764||
-    !reader.read(table+30*4,&query,4)||query!=base+0x12e0c0||
-    !source_camera::executable(reinterpret_cast<void*>(std::uintptr_t(query))))return std::nullopt;
+ const auto base=std::uintptr_t(source_camera::clientModule);
+ auto finish=[&](int code,const char* reason)->std::optional<bool>{
+  if(previous!=code){
+   previous=code;
+   char line[256]{};
+   std::snprintf(line,sizeof(line),"FPB_NATIVE_VIEW status=%s result=%d input=0x%08x tableRva=0x%08x queryRva=0x%08x",
+    reason,code>=0?code:-1,unsigned(input),table?unsigned(table-base):0u,query?unsigned(query-base):0u);
+   source_camera::log(line);
+  }
+  if(code<0)return std::nullopt;
+  return code!=0;
+ };
+ if(!verifyClient())return finish(-2,"client-profile");
+ auto& reader=source_entities::reader;
+ // Actual CCSInput singleton: client+0x50d5f0 constructs client+0x7b23d0,
+ // then +0x50d5ff installs CCSInput vtable +0x5a3b7c (NOT the CInput
+ // base construction table +0x575764). Its slot 30 is +0x12e0c0.
+ // -1 resolves the active split-screen slot and preserves native semantics.
+ if(!reader.read(std::uint32_t(base+0x6e2f04),&input,4)||!input)
+  return finish(-3,"input-pointer");
+ if(!reader.read(input,&table,4)||table!=base+0x5a3b7c)
+  return finish(-4,"CCSInput-vtable");
+ if(!reader.read(table+30*4,&query,4)||query!=base+0x12e0c0||
+    !source_camera::executable(reinterpret_cast<void*>(std::uintptr_t(query))))
+  return finish(-5,"query-target");
  constexpr unsigned char expected[]={0x55,0x8b,0xec,0x56,0x8b,0xf1,0xe8,0x45,0xe6,0x14,0x00};
  unsigned char actual[sizeof(expected)]{};
- if(!reader.read(query,actual,sizeof(actual))||std::memcmp(actual,expected,sizeof(expected)))return std::nullopt;
+ if(!reader.read(query,actual,sizeof(actual))||std::memcmp(actual,expected,sizeof(expected)))
+  return finish(-6,"query-entry");
  const int value=reinterpret_cast<int(__thiscall*)(void*,int)>(std::uintptr_t(query))(reinterpret_cast<void*>(std::uintptr_t(input)),-1);
- if(value!=0&&value!=1)return std::nullopt;
- return value!=0;
+ if(value!=0&&value!=1)return finish(-7,"query-result");
+ return finish(value,value?"native-third":"native-first");
 }
 inline std::optional<bool> readShoulder() noexcept {
  if(!verifyClient())return std::nullopt;
