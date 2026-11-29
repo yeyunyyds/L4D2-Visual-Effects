@@ -91,16 +91,25 @@ void onFrame(const dango::GameCameraFrame& frame){
 std::string buildMenu(std::uintptr_t id){
  if(id==9001)return "\"菜单\" {"+item(u8"外观设置",9000)+
   item(visual::logging::periodicDebugEnabled()?u8"日志级别：Debug（周期详细诊断开启）":u8"日志级别：Info（周期详细诊断关闭）",896)+
-  item(visual::drawtrace::mode.load()==visual::drawtrace::Mode::Off?u8"A诊断：关闭":visual::drawtrace::mode.load()==visual::drawtrace::Mode::Observe?u8"A诊断：观察":visual::drawtrace::mode.load()==visual::drawtrace::Mode::Simulate?u8"A诊断：模拟绕过 FPB":u8"A诊断：关闭 fastpath 对照",1896)+
+  item(u8"A诊断（关闭 / 观察 / 模拟 / fastpath 对照）",1895)+
   item(u8"保存设置",101)+"}";
+ if(id==1895){
+  const auto mode=visual::drawtrace::mode.load();
+  using Mode=visual::drawtrace::Mode;
+  return "\"异常 A 诊断实验\" {"+
+   item(mode==Mode::Off?u8"关闭（当前）":u8"关闭",1896)+
+   item(mode==Mode::Observe?u8"观察（当前）":u8"观察",1897)+
+   item(mode==Mode::Simulate?u8"人工模拟（当前）":u8"人工模拟：绕过 FPB 骨骼处理",1898)+
+   item(mode==Mode::ForceNormal?u8"关闭 fastpath 对照（当前）":u8"关闭 fastpath 对照",1899)+"}";
+ }
  auto page=visual::features::host().page(id);if(page)return *page;
  return "\"L4D2Visual 1.1.2-A-diagnostic\" {"+visual::features::host().rootItems()+
   item(u8"菜单",9001)+item(u8"保存设置",101)+"}";
 }
 void action(std::uintptr_t id){
  visual::lifetime::Guard guard;if(!guard)return;
- if(id==1896){
-  const auto next=visual::drawtrace::next(visual::drawtrace::mode.load());
+ if(id>=1896&&id<=1899){
+  const auto next=static_cast<visual::drawtrace::Mode>(id-1896);
   visual::drawtrace::mode=next;
   saveMessage=next==visual::drawtrace::Mode::Off?u8"A诊断关闭":next==visual::drawtrace::Mode::Observe?u8"A诊断观察模式":next==visual::drawtrace::Mode::Simulate?u8"A人工模拟：本机骨骼处理暂时绕过":u8"A对照：请求原生 fastpath=0";
   note("FPB_A_MODE "+std::to_string(unsigned(next)));return;
