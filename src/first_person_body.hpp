@@ -81,13 +81,20 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
   if(origin!=fields.end()&&origin->second.type==2&&origin->second.offset<=65524u)originOffset=int(origin->second.offset);
   break;
  }
- const auto actualShoulder=viewcompat::readShoulder();probeShoulder=actualShoulder?(*actualShoulder?1:0):-1;
- const auto shoulder=(freeCameraRequested&&compat)?
-    viewcompat::readShoulder():std::optional<bool>{};
+ const auto rawShoulder=viewcompat::readShoulder();
+ const auto nativeThird=viewcompat::readNativeThirdPerson();
+ const auto effective=viewcompat::effectiveThird(nativeThird,rawShoulder);
+ probeShoulder=effective?(*effective?1:0):-1; // legacy name; all draw gates consume the same effective sample
+ const auto shoulder=(freeCameraRequested&&compat)?effective:std::optional<bool>{};
+ const auto publishView=[](std::optional<bool> raw,std::optional<bool> native,std::optional<bool> chosen){
+  viewcompat::shoulderValue=raw?(*raw?1:0):-1;
+  viewcompat::nativeThirdValue=native?(*native?1:0):-1;
+  viewcompat::effectiveThirdValue=chosen?(*chosen?1:0):-1;
+ };
+ publishView(rawShoulder,nativeThird,effective);
  const auto bodyMode=freecamerabody::choose(freeCameraRequested,
                                             compat,shoulder);
  if(bodyMode!=freecamerabody::Mode::NormalView){
-  viewcompat::shoulderValue=shoulder?(*shoulder?1:0):-1;
   viewcompat::horizontalUnits=-1;viewcompat::eyeHeightUnits=-1;
   if(bodyMode==freecamerabody::Mode::NativeThirdPerson){
    // An actual native third-person camera already controls local player
@@ -100,14 +107,14 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
   // Normal game view retains all existing compatibility behavior.
   auto origin=viewcompat::freshLocalOrigin(entry.entity);
   if(!origin && frame->tick+75>=camera.tick)origin=actor->networkOrigin;
-  const auto viewed=viewcompat::detectAndCommit(camera,origin);
+  const auto viewed=viewcompat::detectAndCommit(camera,origin,effective);
   viewcompat::status=viewed==viewcompat::Mode::First?"第一人称：身体显示已启用":
       viewed==viewcompat::Mode::Third?(cfg->compatibilityMode==CompatibilityMode::Loose?
         "第三人称：原生门控持续放行，不修改模型":"第三人称：恢复原生绘制"):
       (cfg->compatibilityMode==CompatibilityMode::Loose?
         "视角状态不明确：原生门控持续放行，不修改模型":"视角状态不明确：等待确认");
  }else if(viewcompat::mode.load(std::memory_order_acquire)!=viewcompat::Mode::Unknown){
-  viewcompat::reset();viewcompat::status="视角兼容已关闭";
+  viewcompat::reset();publishView(rawShoulder,nativeThird,effective);viewcompat::status="视角兼容已关闭";
  }
   currentHandle=handle;currentEpoch=camera.epoch;localBase=entry.entity;localTick=camera.tick;
  validatedLocal=true;

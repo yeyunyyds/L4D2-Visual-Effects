@@ -5,6 +5,12 @@ int main(){
  using namespace visual::viewcompat;
  using dango::Vec3;dango::CameraPose p{};
  p.eye={5,3,64};
+ assert(effectiveThird(false,true)==false);
+ assert(effectiveThird(true,false)==true);
+ assert(effectiveThird(std::nullopt,true)==true);
+ assert(!effectiveThird(std::nullopt,std::nullopt).has_value());
+ assert(classify(p,Vec3{0,0,0},effectiveThird(false,true)).evidence==Mode::First);
+ assert(classify(p,Vec3{0,0,0},effectiveThird(true,false)).evidence==Mode::Third);
  assert(classify(p,Vec3{0,0,0},false).evidence==Mode::First);
  assert(classify(p,Vec3{0,0,0},true).evidence==Mode::Third);
  p.eye={-50,0,64};

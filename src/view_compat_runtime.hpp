@@ -1,7 +1,6 @@
 #pragma once
-// Verified, read-only 2026 L4D2 client.dll ConVar probe for a verified native
-// camera-state indicator. This never calls an unverified engine virtual
-// and never writes/redirects game memory. No external camera add-on hooks or dependencies.
+// SHA-verified native CInput view query; shoulder is configuration/legacy fallback.
+// Query only on the game frame callback; never write camera state.
 #include "view_compat.hpp"
 #include "module_verification.hpp"
 #include "dango/source_entities.hpp"
@@ -15,7 +14,7 @@ inline std::atomic<std::uintptr_t> acceptedImage{0};
 inline std::atomic<Mode> mode{Mode::Unknown};
 inline std::atomic<unsigned> generation{1};
 inline std::atomic<const char*> status{"View compatibility disabled"};
-inline std::atomic<int> shoulderValue{-1};
+inline std::atomic<int> shoulderValue{-1}, nativeThirdValue{-1}, effectiveThirdValue{-1};
 inline std::atomic<int> horizontalUnits{-1},eyeHeightUnits{-1};
 inline CameraLatch latch{}; // Game-thread only: never modified from Studio draw.
 inline void reset() noexcept {
@@ -23,20 +22,45 @@ inline void reset() noexcept {
  if(mode.exchange(Mode::Unknown,std::memory_order_acq_rel)!=Mode::Unknown)
   generation.fetch_add(1,std::memory_order_acq_rel);
  status="View mode unverified";
- shoulderValue=-1;horizontalUnits=-1;eyeHeightUnits=-1;
+ shoulderValue=-1;nativeThirdValue=-1;effectiveThirdValue=-1;horizontalUnits=-1;eyeHeightUnits=-1;
 }
-inline std::optional<bool> readShoulder() noexcept {
+inline bool verifyClient() noexcept {
  auto module=source_camera::clientModule;
- if(!module)return std::nullopt;
+ if(!module)return false;
  auto base=std::uintptr_t(module);
  if(acceptedImage.load(std::memory_order_acquire)!=base){
   if(!source_camera::matchesImage(module,source_camera::ClientTimestamp,
         source_camera::ClientImageSize,"view-mode client")||
      !verifiedModuleFile(module,
         "4d01ed9fb856d57ce549b8587c386f361083ee581b001295fac0eff4c835d52d"))
-   return std::nullopt;
+   return false;
   acceptedImage.store(base,std::memory_order_release);
  }
+ return true;
+}
+inline std::optional<bool> readNativeThirdPerson() noexcept {
+ if(!verifyClient())return std::nullopt;
+ const auto base=std::uintptr_t(source_camera::clientModule);
+ auto& reader=source_entities::reader;
+ std::uint32_t input=0,table=0,query=0;
+ // CInput global, original vtable and CAM_IsThirdPerson(-1), verified in
+ // client 4d01ed... . -1 resolves the active split-screen slot natively and
+ // preserves the special playercontrolledzombies return semantics.
+ if(!reader.read(std::uint32_t(base+0x6e2f04),&input,4)||!input||
+    !reader.read(input,&table,4)||table!=base+0x575764||
+    !reader.read(table+30*4,&query,4)||query!=base+0x12e0c0||
+    !source_camera::executable(reinterpret_cast<void*>(std::uintptr_t(query))))return std::nullopt;
+ constexpr unsigned char expected[]={0x55,0x8b,0xec,0x56,0x8b,0xf1,0xe8,0x45,0xe6,0x14,0x00};
+ unsigned char actual[sizeof(expected)]{};
+ if(!reader.read(query,actual,sizeof(actual))||std::memcmp(actual,expected,sizeof(expected)))return std::nullopt;
+ const int value=reinterpret_cast<int(__thiscall*)(void*,int)>(std::uintptr_t(query))(reinterpret_cast<void*>(std::uintptr_t(input)),-1);
+ if(value!=0&&value!=1)return std::nullopt;
+ return value!=0;
+}
+inline std::optional<bool> readShoulder() noexcept {
+ if(!verifyClient())return std::nullopt;
+ const auto module=source_camera::clientModule;
+ const auto base=std::uintptr_t(module);
  // Confirmed against the provided, SHA-verified 2026 client.dll:
  // client+0x500710 registers ConVar("c_thirdpersonshoulder") at +0x7589c8;
  // the ConVar's name, parent and cached integer occupy +0x0c,+0x1c,+0x30.
@@ -72,16 +96,15 @@ inline std::optional<dango::Vec3> freshLocalOrigin(std::uint32_t entity) noexcep
 // Only called from firstperson::onFrame after the local player is verified.
 // Draw-time code reads the committed mode but does not update it.
 inline Mode detectAndCommit(const dango::GameCameraFrame& camera,
-                            const std::optional<dango::Vec3>& origin) noexcept {
+                            const std::optional<dango::Vec3>& origin,
+                            const std::optional<bool>& effective) noexcept {
  dango::CameraPose pose{};
- auto shoulder=readShoulder();
- shoulderValue=shoulder?(*shoulder?1:0):-1;
  Observation evidence{};
  if(camera.active&&dango::cameraPose(camera,pose))
-  evidence=classify(pose,origin,shoulder);
+  evidence=classify(pose,origin,effective);
  // The actual shoulder camera should remain Third even if the entity origin
  // cannot be read for one frame (but camera validity is still required).
- if(camera.active&&shoulder&&*shoulder)evidence.evidence=Mode::Third;
+ if(camera.active&&effective&&*effective)evidence.evidence=Mode::Third;
  horizontalUnits=std::isfinite(evidence.horizontal)?int(evidence.horizontal):-1;
  eyeHeightUnits=std::isfinite(evidence.eyeHeight)?int(evidence.eyeHeight):-1;
  auto previous=mode.load(std::memory_order_acquire);
@@ -90,8 +113,8 @@ inline Mode detectAndCommit(const dango::GameCameraFrame& camera,
   mode.store(resolved,std::memory_order_release);
   generation.fetch_add(1,std::memory_order_acq_rel);
   char info[256]{};
-  std::snprintf(info,sizeof(info),"FPB view committed: %s (sample=%s shoulder=%d xy=%d eyeZ=%d)",
-   label(resolved),label(evidence.evidence),shoulderValue.load(),
+  std::snprintf(info,sizeof(info),"FPB view committed: %s (sample=%s shoulder=%d nativeThird=%d effectiveThird=%d xy=%d eyeZ=%d)",
+   label(resolved),label(evidence.evidence),shoulderValue.load(),nativeThirdValue.load(),effectiveThirdValue.load(),
    horizontalUnits.load(),eyeHeightUnits.load());
   source_camera::log(info);
  }

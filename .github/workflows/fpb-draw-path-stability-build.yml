@@ -1,7 +1,7 @@
-name: FPB draw path stability preview (no release)
+name: FPB anomaly B native view preview (no release)
 on:
   push:
-    branches: [fix/fpb-draw-path-stability]
+    branches: [fix/fpb-anomaly-b-native-view]
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,6 +27,6 @@ jobs:
       - name: Upload experimental build
         uses: actions/upload-artifact@v4
         with:
-          name: L4D2Visual-FPB-Draw-Path-Stability-x86
-          path: build/L4D2Visual-1.1.1.zip
+          name: L4D2Visual-FPB-B-native-view-x86
+          path: build/L4D2Visual-1.1.2.zip
           if-no-files-found: error

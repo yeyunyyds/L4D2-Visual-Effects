@@ -12,6 +12,11 @@ enum class Mode : unsigned char { Unknown, First, Third };
 inline const char* label(Mode value) noexcept {
  switch(value){case Mode::First:return "first-person";case Mode::Third:return "third-person";default:return "unverified";}
 }
+// A verified native result outranks the archived shoulder CVar. Unknown
+// preserves the previously supported fallback on other builds.
+inline std::optional<bool> effectiveThird(std::optional<bool> native,std::optional<bool> shoulder) noexcept {
+ return native.has_value()?native:shoulder;
+}
 struct Observation {
  Mode evidence=Mode::Unknown;
  float horizontal=-1.f, eyeHeight=-1.f;
