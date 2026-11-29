@@ -8,6 +8,7 @@
 #include "first_person_distance_probe.hpp"
 #include "first_person_studio_pass_policy.hpp"
 #include "log_settings.hpp"
+#include "draw_trace.hpp"
 #include <atomic>
 #include <memory>
 #include <cmath>
@@ -48,25 +49,29 @@ struct Context {
  std::uint32_t handle=0xffffffffu;
 };
 inline bool select(std::uint32_t renderable,Context& ctx) noexcept {
- if(!native::active.load(std::memory_order_acquire)||
-    !validatedLocal.load(std::memory_order_acquire))return false;
  auto base=localBase.load(std::memory_order_acquire);
- if(!base||renderable!=base+4)return false;
+ const bool local=base&&renderable==base+4;
+ if(local)drawtrace::hit(drawtrace::decorateLocal);
+ if(!native::active.load(std::memory_order_acquire)||!validatedLocal.load(std::memory_order_acquire)){
+  if(local)drawtrace::hit(drawtrace::gateRejected);
+  return false;
+ }
+ if(!local){drawtrace::hit(drawtrace::identityRejected);return false;}
  ctx.options=std::atomic_load(&options);
- if(!ctx.options->enabled)return false;
+ if(!ctx.options->enabled){drawtrace::hit(drawtrace::settingsRejected);return false;}
  // Diagnostic mode measures all verified local draws, including native third person.
  ctx.camera=std::atomic_load(&source_camera::snapshot);
- if(!ctx.camera->active||ctx.camera->epoch!=currentEpoch.load(std::memory_order_acquire))return false;
+ if(!ctx.camera->active||ctx.camera->epoch!=currentEpoch.load(std::memory_order_acquire)){drawtrace::hit(drawtrace::cameraRejected);return false;}
  auto tick=GetTickCount64(),sample=localTick.load(std::memory_order_acquire);
- if(tick<sample||tick-sample>500)return false;
+ if(tick<sample||tick-sample>500){drawtrace::hit(drawtrace::ageRejected);return false;}
  ctx.handle=currentHandle.load(std::memory_order_acquire);
  auto index=ctx.handle&4095u;
- if(ctx.handle==0xffffffffu||index>=source_entities::profile::MaxNetworked||!source_entities::list)return false;
+ if(ctx.handle==0xffffffffu||index>=source_entities::profile::MaxNetworked||!source_entities::list){drawtrace::hit(drawtrace::serialRejected);return false;}
  auto list=std::uint32_t(std::uintptr_t(source_entities::list));
  auto entries=std::uint32_t(std::int64_t(list)+source_entities::profile::EntryBaseDelta);
  source_entities::wire::Entry entry{};
  if(!source_entities::wire::load(source_entities::reader,entries+index*sizeof(entry),entry)||
-    entry.entity!=base||entry.serial!=(ctx.handle>>12))return false;
+    entry.entity!=base||entry.serial!=(ctx.handle>>12)){drawtrace::hit(drawtrace::serialRejected);return false;}
  return true;
 }
 template<class Original> inline void draw(const void* info,visual::Matrix3x4* bones,
@@ -77,7 +82,9 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
   original(bones,origin);return;
  }
  Context ctx;
- if(!select(renderable,ctx)||!source_entities::wire::load(source_entities::reader,ptr,header)) {original(bones,origin);return;}
+ if(!select(renderable,ctx)){original(bones,origin);return;}
+ if(!source_entities::wire::load(source_entities::reader,ptr,header)){drawtrace::hit(drawtrace::headerRejected);original(bones,origin);return;}
+ if(drawtrace::enabled()){drawtrace::lastHeader=header;drawtrace::lastFlags=unsigned(studioFlags);}
  // View-compatibility camera mode is committed once by the game-frame callback.
  // Do not reclassify/rewrite its state from individual Studio draw calls:
  // doing so flips the native gate during movement and resets alignment.
@@ -87,7 +94,7 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
  // shrink/translation. Continue drawing the original model so actual shadow
  // depth is not removed; no assumptions about render-to-color passes are made.
  if(studiopass::preserveOriginal(studioFlags)){
-  ++shadowDepthOriginal;
+  ++shadowDepthOriginal;drawtrace::hit(drawtrace::shadow);
   if(visual::logging::periodicDebugEnabled()){
    static thread_local std::uint64_t lastShadowLog=0;
    const auto now=GetTickCount64();
@@ -101,6 +108,11 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
    }
   }
   original(bones,origin);return;
+ }
+ // Synthetic failure: preserve actual native draw; bypass ONLY this verified
+ // local, non-shadow FPB pass before identity refresh. No queue mutation.
+ if(drawtrace::inject(drawtrace::mode.load(),true,false)){
+  drawtrace::hit(drawtrace::simulated);original(bones,origin);return;
  }
  dango::Vec3 shift{};bool moved=false,partChanged=false,dynamicMoved=false;
  bool headApplied=false,leftArmApplied=false,rightArmApplied=false;
@@ -120,9 +132,11 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
    ready=true;
    for(unsigned i=0;i<studio->count;++i)
     if(!parts::matrixValid(temporary[i])){ready=false;break;}
-   if(ready)observeModel(*studio,ctx.camera->epoch);
-  }
- }
+   if(ready){drawtrace::hit(drawtrace::ready);observeModel(*studio,ctx.camera->epoch);}
+   else drawtrace::hit(drawtrace::nonfinite);
+  }else if(!studio||!studio->count||studio->count>256)drawtrace::hit(drawtrace::metadataRejected);
+  else drawtrace::hit(drawtrace::matrixReadRejected);
+ }else drawtrace::hit(drawtrace::noBones);
  // Read original-to-FPB matrices and live entity origin before cosmetics.
  static thread_local viewpolicy::Gate distanceGate;
  static thread_local distanceprobe::Recorder recorder;

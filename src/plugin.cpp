@@ -10,6 +10,7 @@
 #include "feature_composition.hpp"
 #include "model_path.hpp"
 #include "log_settings.hpp"
+#include "draw_trace.hpp"
 static_assert(sizeof(void*)==4,"L4N requires Windows x86");
 namespace {
 using namespace visual::ui;
@@ -19,7 +20,7 @@ void note(const std::string& s){visual::diagnostics::write(s);}
 bool cameraCaptureNeeded(){
  visual::lifetime::Guard guard;if(!guard)return false;
  if(!visual::firstperson::native::restoredVerified.load()||
-    visual::logging::periodicDebugEnabled()||visual::hudruntime::hud.isOpen()||
+    visual::drawtrace::enabled()||visual::logging::periodicDebugEnabled()||visual::hudruntime::hud.isOpen()||
     visual::freecamera::requested.load()||visual::freecamera::externalSession.load()||
     std::atomic_load(&visual::firstperson::options)->enabled||
     source_entities::enabled.load()||std::atomic_load(&source_entities::followRequest)->enabled)return true;
@@ -37,18 +38,73 @@ void onFrame(const dango::GameCameraFrame& frame){
  const int localIndex=localNeeded&&frame.active?visual::localplayer::index():-1;
  source_entities::localRequestedIndex=localIndex>0?unsigned(localIndex):0;
  source_entities::onFrame(frame);modules.frame(frame);visual::features::finishRender();
- visual::modelpath::apply(modules.needsCompatibility()&&visual::render::compatibility.load());
+ using namespace visual;
+ const auto test=drawtrace::mode.load();
+ const bool trace=drawtrace::enabled();
+ const bool local=firstperson::validatedLocal.load();
+ drawtrace::localIndex=localIndex;drawtrace::localRenderable=local?firstperson::localBase.load()+4:0;
+ // Use the existing owned, reversible CVar transaction; never force fast on.
+ const bool normalTest=test==drawtrace::Mode::ForceNormal&&frame.active&&local&&
+   std::atomic_load(&firstperson::options)->enabled;
+ modelpath::apply(normalTest||(modules.needsCompatibility()&&render::compatibility.load()));
+ if(trace){
+  static std::uint64_t last=0;static drawtrace::Mode previous=drawtrace::Mode::Off;
+  const auto now=GetTickCount64();
+  if(test!=previous||!last||now-last>=1000){
+   last=now;previous=test;
+   std::uint32_t slot=0,engineSlot=0;
+   if(render::studioTable)source_entities::wire::load(source_entities::reader,
+      std::uint32_t(std::uintptr_t(render::studioTable))+25*4,slot);
+   if(render::engineTable)source_entities::wire::load(source_entities::reader,
+      std::uint32_t(std::uintptr_t(render::engineTable))+19*4,engineSlot);
+   void* cv=nullptr;int fast=-1;
+   if(!modelpath::value(cv,fast))fast=-1;
+   std::ostringstream out;
+   out<<"FPB_A_TRACE mode="<<unsigned(test)<<" epoch="<<frame.epoch<<" localIndex="<<localIndex
+      <<" handle="<<firstperson::currentHandle.load()<<" base="<<firstperson::localBase.load()
+      <<" validated="<<local<<" nativeGate="<<firstperson::native::active.load()
+      <<" rawShoulder="<<firstperson::probeShoulder.load()<<" view="<<viewcompat::label(viewcompat::mode.load())
+      <<" fastpath="<<fast<<" owned="<<modelpath::setting.owned
+      <<" engineSlot="<<engineSlot<<" engineExpected="<<std::uintptr_t(&render::engineHook)
+      <<" studioSlot="<<slot<<" studioExpected="<<std::uintptr_t(&render::studioHook)
+      <<" studioOriginal="<<std::uintptr_t(render::studioOriginal)
+      <<" decorator="<<(render::studioDecorator.load()!=nullptr)
+      <<" engineTotal="<<drawtrace::engineTotal.load()<<" engineLocal="<<drawtrace::engineLocal.load()
+      <<" engineRenderable="<<drawtrace::engineLocalRenderable.load()
+      <<" studioTotal="<<drawtrace::studioTotal.load()<<" studioLocal="<<drawtrace::studioLocal.load()
+      <<" infoFail="<<drawtrace::infoFailed.load()<<" decorateLocal="<<drawtrace::decorateLocal.load()
+      <<" gateReject="<<drawtrace::gateRejected.load()<<" otherRenderable="<<drawtrace::identityRejected.load()
+      <<" settingsReject="<<drawtrace::settingsRejected.load()<<" cameraReject="<<drawtrace::cameraRejected.load()
+      <<" ageReject="<<drawtrace::ageRejected.load()<<" serialReject="<<drawtrace::serialRejected.load()
+      <<" headerReject="<<drawtrace::headerRejected.load()<<" shadow="<<drawtrace::shadow.load()
+      <<" noBones="<<drawtrace::noBones.load()<<" metadataReject="<<drawtrace::metadataRejected.load()
+      <<" matrixReadReject="<<drawtrace::matrixReadRejected.load()<<" nonfinite="<<drawtrace::nonfinite.load()
+      <<" ready="<<drawtrace::ready.load()<<" simulated="<<drawtrace::simulated.load()
+      <<" header="<<drawtrace::lastHeader.load()<<" flags="<<drawtrace::lastFlags.load()
+      <<" modelSeenAt="<<firstperson::effects::modelSeenAt.load()
+      <<" dynamic="<<firstperson::effects::dynamicApplied.load()<<" head="<<firstperson::effects::headHidden.load()
+      <<" arm="<<firstperson::effects::armsHidden.load()<<" matched="<<firstperson::effects::matched.load();
+   note(out.str());
+  }
+ }
 }
 std::string buildMenu(std::uintptr_t id){
  if(id==9001)return "\"菜单\" {"+item(u8"外观设置",9000)+
   item(visual::logging::periodicDebugEnabled()?u8"日志级别：Debug（周期详细诊断开启）":u8"日志级别：Info（周期详细诊断关闭）",896)+
+  item(visual::drawtrace::mode.load()==visual::drawtrace::Mode::Off?u8"A诊断：关闭":visual::drawtrace::mode.load()==visual::drawtrace::Mode::Observe?u8"A诊断：观察":visual::drawtrace::mode.load()==visual::drawtrace::Mode::Simulate?u8"A诊断：模拟绕过 FPB":u8"A诊断：关闭 fastpath 对照",1896)+
   item(u8"保存设置",101)+"}";
  auto page=visual::features::host().page(id);if(page)return *page;
- return "\"L4D2Visual 1.1.2\" {"+visual::features::host().rootItems()+
+ return "\"L4D2Visual 1.1.2-A-diagnostic\" {"+visual::features::host().rootItems()+
   item(u8"菜单",9001)+item(u8"保存设置",101)+"}";
 }
 void action(std::uintptr_t id){
  visual::lifetime::Guard guard;if(!guard)return;
+ if(id==1896){
+  const auto next=visual::drawtrace::next(visual::drawtrace::mode.load());
+  visual::drawtrace::mode=next;
+  saveMessage=next==visual::drawtrace::Mode::Off?u8"A诊断关闭":next==visual::drawtrace::Mode::Observe?u8"A诊断观察模式":next==visual::drawtrace::Mode::Simulate?u8"A人工模拟：本机骨骼处理暂时绕过":u8"A对照：请求原生 fastpath=0";
+  note("FPB_A_MODE "+std::to_string(unsigned(next)));return;
+ }
  if(id==896){
   auto next=visual::logging::toggle();
   saveMessage=next==visual::logging::Level::Debug?u8"周期 Debug 诊断已开启，保存设置后持久化":u8"已恢复 Info，周期诊断已关闭；保存后持久化";
@@ -96,15 +152,15 @@ class Plugin final:public IL4NPlugin {
 
 static unsigned __stdcall workerMain(void*){try{diagnostics();}catch(...){}return 0;}
 public:
- Plugin(){HMODULE pinned=nullptr;if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_PIN,reinterpret_cast<LPCWSTR>(&note),&pinned)){visual::lifetime::requestStop();return;}note("=== L4D2Visual 1.1.2 startup ===");note("DLL directory: "+visual::diagnostics::path.parent_path().parent_path().u8string());source_camera::logger=note;visual::hudruntime::hud.configure(buildMenu,action,closed,notice,note,appearanceChanged);visual::features::install();
+ Plugin(){HMODULE pinned=nullptr;if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_PIN,reinterpret_cast<LPCWSTR>(&note),&pinned)){visual::lifetime::requestStop();return;}note("=== L4D2Visual 1.1.2-A-diagnostic startup ===");note("DLL directory: "+visual::diagnostics::path.parent_path().parent_path().u8string());source_camera::logger=note;visual::hudruntime::hud.configure(buildMenu,action,closed,notice,note,appearanceChanged);visual::features::install();
   try{std::ifstream file(visual::diagnostics::path.parent_path()/L"hud.json");if(file){nlohmann::json j;file>>j;visual::logging::level.store(visual::logging::readLevel(j),std::memory_order_relaxed);visual::features::host().load(j);appearance.preset=std::min(3u,j.value("preset",0u));appearance.step=std::clamp(j.value("step",8u),1u,64u);appearance.opacity=std::clamp(j.value("opacity",.48f),.05f,1.f);appearance.font=std::clamp(j.value("font",22.f),12.f,48.f);appearance.x=j.value("x",8.f);appearance.y=j.value("y",14.f);appearance.f10=j.value("f10",false);appearance.centerY=j.value("centerY",true);visual::hudruntime::hud.loadAppearance(appearance);}}catch(const std::exception& e){note(std::string("HUD settings load failed: ")+e.what());}
   worker=reinterpret_cast<HANDLE>(_beginthreadex(nullptr,0,&workerMain,nullptr,0,nullptr));if(!worker){visual::lifetime::requestStop();note("Visual worker start failed");}}
  const char* GetName()override{return "L4D2Visual";}
- const char* GetVersion()override{return "1.1.2";}
+ const char* GetVersion()override{return "1.1.2-A-diagnostic";}
  void OnModuleLoaded(const char* name,uintptr_t handle)override{visual::lifetime::Guard guard;if(!guard||!name)return;std::string n(name);if(n=="client"||n=="client.dll")source_camera::clientModule=reinterpret_cast<HMODULE>(handle);if(n=="engine"||n=="engine.dll")source_camera::engineModule=reinterpret_cast<HMODULE>(handle);note("Module loaded: "+n);connect();}
  void OnGameLaunch()override{visual::lifetime::Guard guard;if(!guard)return;note("OnGameLaunch");connect();}
  void OnD3DDeviceCreated(void* d,bool dxvk)override{visual::lifetime::Guard guard;if(!guard)return;note(std::string("OnD3DDeviceCreated dxvk=")+(dxvk?"yes":"no"));visual::hudruntime::created(static_cast<IDirect3DDevice9*>(d));visual::features::host().deviceCreated(static_cast<IDirect3DDevice9*>(d));}
- const char* RequestHudMenu(bool title)override{visual::lifetime::Guard guard;if(!guard)return nullptr;if(title)return "L4D2Visual 1.1.2";visual::hudruntime::hud.open();static std::string entry;std::ostringstream address;address<<"0x"<<std::hex<<reinterpret_cast<uintptr_t>(&openMenu);entry="\"L4D2Visual\" { \"打开视觉效果菜单\" { \"callback\" \""+address.str()+"\" } }";return entry.c_str();}
+ const char* RequestHudMenu(bool title)override{visual::lifetime::Guard guard;if(!guard)return nullptr;if(title)return "L4D2Visual 1.1.2-A-diagnostic";visual::hudruntime::hud.open();static std::string entry;std::ostringstream address;address<<"0x"<<std::hex<<reinterpret_cast<uintptr_t>(&openMenu);entry="\"L4D2Visual\" { \"打开视觉效果菜单\" { \"callback\" \""+address.str()+"\" } }";return entry.c_str();}
  // Destructor/host teardown can run under Loader Lock: atomics only.
  void requestStop() noexcept {visual::lifetime::requestStop();visual::freecamera::apiLive=false;source_camera::frameListener=nullptr;}
  // Called by Source Shutdown or the explicit export, not static destruction.

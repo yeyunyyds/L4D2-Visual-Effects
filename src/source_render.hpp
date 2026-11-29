@@ -17,6 +17,7 @@
 #include "render_profile.hpp"
 #include "module_verification.hpp"
 #include "studio_profiles.hpp"
+#include "draw_trace.hpp"
 
 namespace visual::render {
 using dango::Vec3;
@@ -225,6 +226,13 @@ inline void studioPass(void* self,void* results,const void* info,Matrix3x4* bone
 }
 inline void __fastcall engineHook(void* self,void*,const DrawState& state,const ModelInfo& info,Matrix3x4* bones) {
     visual::lifetime::Guard guard;if(!guard){engineOriginal(self,state,info,bones);return;}
+    if(drawtrace::enabled()){
+        drawtrace::hit(drawtrace::engineTotal);
+        if(info.index>0&&info.index==drawtrace::localIndex.load()){
+            drawtrace::hit(drawtrace::engineLocal);
+            drawtrace::engineLocalRenderable=info.renderable;
+        }
+    }
     if(!enabled.load(std::memory_order_acquire)&&
        !modelObserver.load(std::memory_order_acquire)){
         engineOriginal(self,state,info,bones);return;
@@ -313,6 +321,14 @@ template<unsigned Capacity> __declspec(noinline) void studioCompose(void* self,v
 }
 inline void __fastcall studioHook(void* self,void*,void* results,const void* info,Matrix3x4* bones,float* flex,float* delayed,const Vec3& origin,int flags){
  visual::lifetime::Guard guard;if(!guard){studioOriginal(self,results,info,bones,flex,delayed,origin,flags);return;}
+ if(drawtrace::enabled()){
+  drawtrace::hit(drawtrace::studioTotal);
+  std::uint32_t renderable=0;
+  if(!info||!source_entities::wire::load(source_entities::reader,std::uint32_t(std::uintptr_t(info))+24,renderable))
+   drawtrace::hit(drawtrace::infoFailed);
+  else if(renderable&&renderable==drawtrace::localRenderable.load())
+   drawtrace::hit(drawtrace::studioLocal);
+ }
  if(!enabled.load(std::memory_order_acquire)&&
     !poseModifier.load(std::memory_order_acquire)&&
     !studioObserver.load(std::memory_order_acquire)&&
