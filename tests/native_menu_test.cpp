@@ -7,6 +7,22 @@ void check(bool v){if(!v)throw std::runtime_error("Native menu regression");}
 int main(){
  check(opensChild(930)&&opensChild(936)&&!opensChild(931)&&!opensChild(932)&&!opensChild(933)&&!opensChild(934)&&!opensChild(937));
  check(opensChild(9001)&&opensChild(860)&&opensChild(865)&&!opensChild(862)&&opensChild(863)&&opensChild(864));
+ // Diagnostic A: the page opens a child; its four experiment choices are actions.
+ check(opensChild(1895));
+ for(uintptr_t id=1896;id<=1899;++id)check(!opensChild(id));
+ auto diagnosticMenu=document(R"kv("菜单" {"A诊断" {"user_data" "0x767"}})kv");
+ check(diagnosticMenu.rows.size()==1&&diagnosticMenu.rows[0].action==1895);
+ MenuStack diagnosticStack;diagnosticStack.enter(9001);
+ auto selected=diagnosticStack.select(diagnosticMenu,1);
+ check(opensChild(selected));diagnosticStack.enter(selected);
+ check(diagnosticStack.current().page==1895);
+ auto experiments=document(R"kv("异常 A" {"关闭" {"user_data" "0x768"} "观察" {"user_data" "0x769"} "模拟" {"user_data" "0x76a"} "对照" {"user_data" "0x76b"}})kv");
+ check(experiments.rows.size()==4);
+ for(size_t i=1;i<=4;++i){
+  auto action=diagnosticStack.select(experiments,i);
+  check(action==1895+i&&!opensChild(action)&&diagnosticStack.current().page==1895);
+ }
+ check(diagnosticStack.back()&&diagnosticStack.current().page==9001);
  check(!opensChild(896)&&!opensChild(9000)&&!opensChild(886)&&opensChild(300));
  for(uintptr_t id=887;id<=895;++id)check(!opensChild(id));
  auto freeRoot=document(R"kv("L4D2Visual" {"FreeCamera" {"user_data" "0x3a2"}})kv");
