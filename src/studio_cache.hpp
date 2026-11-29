@@ -7,6 +7,7 @@ class StudioCache {
  std::map<std::uint32_t,Entry> entries;
  std::uint32_t epoch=0;
 public:
+ void clear() noexcept {entries.clear();epoch=0;}
  template<class Reader> const StudioPose* find(Reader& reader,std::uint32_t header,std::uint32_t currentEpoch,const char** reason){
   if(currentEpoch!=epoch){entries.clear();epoch=currentEpoch;}
   std::array<std::uint32_t,42> fingerprint{};

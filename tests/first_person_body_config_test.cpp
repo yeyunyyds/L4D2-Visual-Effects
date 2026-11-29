@@ -19,7 +19,11 @@ int main(){
  assert(expected.hideArms==factory.hideArms&&expected.hideHead==factory.hideHead);
  assert(expected.followCameraYaw==factory.followCameraYaw);
  assert(factory.forward==-13.f && factory.right==-1.f && factory.up==-1.f);
- assert(factory.hideHead&&factory.hideArms&&factory.dynamicAnchor&&factory.followCameraYaw);
+ assert(factory.hideHead&&factory.hideArms&&factory.dynamicAnchor&&factory.followCameraYaw&&factory.autoRecovery);
+ assert(expected.autoRecovery);
+ assert(adjust(factory,897)&&!factory.autoRecovery);
+ json recoveryConfig;writeSettings(recoveryConfig,factory);assert(!readSettings(recoveryConfig).autoRecovery);
+ assert(adjust(factory,897)&&factory.autoRecovery);
 
  const json invalid={{"firstPersonBody",{{"enabled","true"},{"forward",99999},{"clipHeight",-99},{"clipEnabled",true}}}};
  auto bad=readSettings(invalid);assert(!bad.enabled&&bad.forward==64.f);

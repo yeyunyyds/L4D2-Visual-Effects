@@ -22,7 +22,7 @@ inline std::atomic<unsigned long> dynamicApplied{0},dynamicRejected{0},sameFrame
 inline std::atomic<unsigned long> cameraGraceApplied{0},cameraGraceDenied{0},dynamicGraceApplied{0};
 inline std::atomic<unsigned long> secondaryPassBypassed{0},shadowDepthOriginal{0};
 inline std::atomic<const char*> dynamicStatus{u8"动态定位关闭"},dynamicSource{"unavailable"};
-struct ModelIdentity{std::string name;std::uint32_t checksum=0,epoch=0;};
+struct ModelIdentity{std::string name;std::uint32_t checksum=0,epoch=0,handle=0xffffffffu;unsigned recovery=0;};
 inline std::shared_ptr<const ModelIdentity> modelIdentity=std::make_shared<ModelIdentity>();
 inline std::atomic<std::uint64_t> modelSeenAt{0};
 inline std::shared_ptr<const ModelIdentity> activeModel() {
@@ -30,15 +30,18 @@ inline std::shared_ptr<const ModelIdentity> activeModel() {
  auto tick=GetTickCount64(),sample=modelSeenAt.load();
  if(!current||current->name.empty()||!visual::firstperson::validatedLocal.load()||
     current->epoch!=visual::firstperson::currentEpoch.load()||
+    current->handle!=currentHandle.load()||current->recovery!=recoveryGeneration.load()||
+    recoverySuspended.load()||
     tick<sample||tick-sample>2000)return nullptr;
  return current;
 }
-inline void observeModel(const visual::StudioPose& studio,std::uint32_t epoch){
+inline void observeModel(const visual::StudioPose& studio,std::uint32_t epoch,std::uint32_t handle,unsigned recovery){
+ if(recovery!=recoveryGeneration.load(std::memory_order_acquire)||recoverySuspended.load())return;
  auto name=visual::canonicalModel(studio.name);
  auto current=std::atomic_load(&modelIdentity);
- if(!current||current->name!=name||current->checksum!=studio.checksum||current->epoch!=epoch){
+ if(!current||current->name!=name||current->checksum!=studio.checksum||current->epoch!=epoch||current->handle!=handle||current->recovery!=recovery){
   std::atomic_store(&modelIdentity,
-   std::shared_ptr<const ModelIdentity>(std::make_shared<ModelIdentity>(ModelIdentity{name,studio.checksum,epoch})));
+   std::shared_ptr<const ModelIdentity>(std::make_shared<ModelIdentity>(ModelIdentity{name,studio.checksum,epoch,handle,recovery})));
  }
  modelSeenAt=GetTickCount64();
 }
@@ -53,7 +56,7 @@ inline bool select(std::uint32_t renderable,Context& ctx) noexcept {
  auto base=localBase.load(std::memory_order_acquire);
  if(!base||renderable!=base+4)return false;
  ctx.options=std::atomic_load(&options);
- if(!ctx.options->enabled)return false;
+ if(!ctx.options->enabled||recoverySuspended.load(std::memory_order_acquire))return false;
  // Diagnostic mode measures all verified local draws, including native third person.
  ctx.camera=std::atomic_load(&source_camera::snapshot);
  if(!ctx.camera->active||ctx.camera->epoch!=currentEpoch.load(std::memory_order_acquire))return false;
@@ -111,8 +114,11 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
  const bool wantDynamic=settings->dynamicAnchor;
  const visual::StudioPose* studio=nullptr;
  bool ready=false;
+ const auto recovery=recoveryGeneration.load(std::memory_order_acquire);
  if(bones){
   static thread_local visual::StudioCache cache;
+  static thread_local unsigned cacheRecovery=0;
+  if(cacheRecovery!=recovery){cache.clear();cacheRecovery=recovery;}
   const char* reason=nullptr;
   studio=cache.find(source_entities::reader,header,ctx.camera->epoch,&reason);
   if(studio&&studio->count>0&&studio->count<=256&&
@@ -120,7 +126,7 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
    ready=true;
    for(unsigned i=0;i<studio->count;++i)
     if(!parts::matrixValid(temporary[i])){ready=false;break;}
-   if(ready)observeModel(*studio,ctx.camera->epoch);
+   if(ready)observeModel(*studio,ctx.camera->epoch,ctx.handle,recovery);
   }
  }
  // Read original-to-FPB matrices and live entity origin before cosmetics.

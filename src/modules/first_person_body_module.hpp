@@ -2,6 +2,7 @@
 #include "../module_host.hpp"
 #include "../ui_services.hpp"
 #include "../first_person_body_effects.hpp"
+#include "../first_person_recovery.hpp"
 #include "../free_camera_runtime.hpp"
 #include "../diagnostics.hpp"
 #include <cstdio>
@@ -18,7 +19,7 @@ inline void note(const std::string& line){diagnostics::write(line);}
 inline std::optional<std::string> page(std::uintptr_t id){
  if(id!=860&&id!=863&&id!=864&&id!=865)return std::nullopt;
 if(id==860){auto s=std::atomic_load(&visual::firstperson::options);return "\"第一人称身体 · 设置\" {"+
-  item(s->enabled?u8"身体渲染：[开]":u8"身体渲染：[关]",861)+
+  item(s->enabled?(firstperson::recoverySuspended.load()?u8"身体渲染：[本图暂停]":u8"身体渲染：[开]"):u8"身体渲染：[关]",861)+
   item(firstperson::compatibilityMenuLabel(s->compatibilityMode),886)+
   item(s->hideHead?u8"头部骨骼隐藏：[开]":u8"头部骨骼隐藏：[关]",884)+
   item(s->hideArms?u8"第三人称手臂隐藏：[开]":u8"第三人称手臂隐藏：[关]",885)+
@@ -33,6 +34,8 @@ if(id==860){auto s=std::atomic_load(&visual::firstperson::options);return "\"第
   std::string saved=p?u8"本MOD校准已保存":u8"本MOD没有单独校准";
   return "\"第一人称身体 · 动态锚点\" {"+
    item(s->dynamicAnchor?u8"动态身体定位：[开]":u8"动态身体定位：[关]",887)+
+   item(s->autoRecovery?u8"定位异常自动恢复：[开]":u8"定位异常自动恢复：[关]",897)+
+   row(firstperson::recoverySuspended.load()?u8"自动恢复：本图已暂停，下次进图恢复":u8"自动恢复：5秒未识别重置，再失败暂停")+
    item(s->followCameraYaw?u8"胸肩朝向跟随视角：[开]":u8"胸肩朝向跟随视角：[关]",888)+
    row(u8"本机 MOD："+modelName)+row(saved)+
    row(u8"眼位失效回退高度："+value(s->fallbackEyeHeight))+
@@ -91,7 +94,7 @@ inline bool action(std::uintptr_t id){
   }else saveMessage=u8"没有可更新的当前MOD校准";
   return true;
  }
- if(id>=876&&id<=893){
+ if((id>=876&&id<=893)||id==897){
   auto s=*std::atomic_load(&visual::firstperson::options);
   if(visual::firstperson::adjust(s,id)){
    std::atomic_store(&visual::firstperson::options,std::make_shared<const visual::firstperson::Settings>(s));
@@ -108,7 +111,7 @@ inline bool action(std::uintptr_t id){
   std::atomic_store(&visual::firstperson::options,std::make_shared<const visual::firstperson::Settings>(s));
   ++firstperson::cosmeticGeneration;
   bool restored=true;if(!s.enabled)restored=visual::firstperson::native::disable();
-  saveMessage=s.enabled?u8"第一人称身体已请求开启，正在验证本机玩家":
+  saveMessage=s.enabled?(firstperson::recoverySuspended.load()?u8"已保留开启设置，本图暂停直至下次进图":u8"第一人称身体已请求开启，正在验证本机玩家"):
     restored?u8"第一人称身体已关闭，原生绘制状态已恢复":
     u8"身体功能已关闭，但原生补丁恢复未确认；请查看诊断并完全退出游戏";
   note(s.enabled?"FirstPersonBody menu toggle: ON requested":"FirstPersonBody menu toggle: OFF requested");return true;
@@ -119,7 +122,7 @@ inline modules::Module create(){
  modules::Module m;m.id="first-person-body";m.menuOrder=1;
  m.rootItem=[]{
   return item(std::atomic_load(&firstperson::options)->enabled?
-   u8"第一人称身体 [开] · 设置":u8"第一人称身体 [关] · 设置",860);
+   (firstperson::recoverySuspended.load()?u8"第一人称身体 [本图暂停] · 设置":u8"第一人称身体 [开] · 设置"):u8"第一人称身体 [关] · 设置",860);
  };
  m.page=page;
  m.action=action;
@@ -135,14 +138,17 @@ inline modules::Module create(){
   // Keep the real player entity rendered while FreeCamera observes it.
   // onFrame still verifies the local handle/model/life state before opening
   // the original DrawModel gate; no extra entities or render calls are made.
-  firstperson::onFrame(frame,freecamera::requested.load(std::memory_order_acquire),freecamera::requested.load()&&freecamera::externalSession.load()&&freecamera::bodyClear.load());
+  firstperson::recovery::beginFrame(frame.epoch);
+  const bool detached=freecamera::requested.load(std::memory_order_acquire);
+  firstperson::onFrame(frame,detached,detached&&freecamera::externalSession.load()&&freecamera::bodyClear.load());
+  firstperson::recovery::afterFrame(frame,detached);
  };
  // At this point the shared Studio pipeline has already applied any entity
  // deformation. First-person effects decorate the FINAL draw only.
  m.studioDraw=[](const void* info,Matrix3x4* bones,const dango::Vec3& origin,
                   int studioFlags,void* context,modules::StudioNext next){
   // No model metadata, pointer reads or pose processing while FPB is off.
-  if(!std::atomic_load(&firstperson::options)->enabled||
+  if(!firstperson::effectiveEnabled()||
      !firstperson::native::active.load(std::memory_order_acquire)){
    next(context,bones,origin);return;
   }

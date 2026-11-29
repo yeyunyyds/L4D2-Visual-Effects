@@ -25,7 +25,7 @@ struct Settings {
  bool enabled=false,hideHead=true,hideArms=true;
  CompatibilityMode compatibilityMode=CompatibilityMode::Off;
  // User-adjusted view preset, not a universal per-model calibration.
- bool dynamicAnchor=true,followCameraYaw=true;
+ bool dynamicAnchor=true,followCameraYaw=true,autoRecovery=true;
  float forward=-13.f,right=-1.f,up=-1.f,step=1;
  float fallbackEyeHeight=5.f,yawTrim=0.f;
  std::vector<ModelProfile> modelProfiles;
@@ -93,7 +93,7 @@ template<class Json> Settings readSettings(const Json& root){
   else if(value=="off")s.compatibilityMode=CompatibilityMode::Off;
  }
  readBool("hideHead",s.hideHead);readBool("hideArms",s.hideArms);
- readBool("dynamicAnchor",s.dynamicAnchor);readBool("followCameraYaw",s.followCameraYaw);
+ readBool("autoRecovery",s.autoRecovery);readBool("dynamicAnchor",s.dynamicAnchor);readBool("followCameraYaw",s.followCameraYaw);
  readFloat("forward",s.forward);
  readFloat("right",s.right);readFloat("up",s.up);readFloat("step",s.step);
  readFloat("fallbackEyeHeight",s.fallbackEyeHeight);readFloat("yawTrim",s.yawTrim);
@@ -122,7 +122,7 @@ template<class Json> void writeSettings(Json& root,const Settings& settings){
   {"thirdPersonCompatibility",compatibilityEnabled(s.compatibilityMode)},
   {"thirdPersonCompatibilityMode",compatibilityLabel(s.compatibilityMode)},
   {"hideHead",s.hideHead},{"hideArms",s.hideArms},
-  {"dynamicAnchor",s.dynamicAnchor},{"followCameraYaw",s.followCameraYaw},
+  {"dynamicAnchor",s.dynamicAnchor},{"autoRecovery",s.autoRecovery},{"followCameraYaw",s.followCameraYaw},
   {"forward",s.forward},{"right",s.right},
   {"up",s.up},{"step",s.step},{"fallbackEyeHeight",s.fallbackEyeHeight},
   {"yawTrim",s.yawTrim},{"modelProfiles",std::move(array)}};
@@ -142,6 +142,7 @@ inline bool adjust(Settings& s,std::uintptr_t id){
  case 889:s.fallbackEyeHeight+=1;break;case 890:s.fallbackEyeHeight-=1;break;
  case 891:s.yawTrim+=5;break;case 892:s.yawTrim-=5;break;
  case 893:s.yawTrim=0;break;
+ case 897:s.autoRecovery=!s.autoRecovery;break;
  default:return false;
  }
  normalize(s);return true;
