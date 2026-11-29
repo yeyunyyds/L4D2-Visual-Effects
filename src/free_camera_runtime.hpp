@@ -9,6 +9,7 @@
 #include "free_camera_command_policy.hpp"
 #include "free_camera_hotkey.hpp"
 #include "free_camera_external_policy.hpp"
+#include "free_camera_vgui_focus.hpp"
 #include "../include/l4d2visual_camera_api.h"
 #include "module_verification.hpp"
 #include "dango/source_camera.hpp"
@@ -25,7 +26,13 @@ using core::Vec;
 inline std::atomic<bool> requested{false},bound{false},active{false},paused{false};
 inline std::atomic<bool> externalPermission{false},externalSession{false},apiLive{true};
 inline std::atomic<external::Owner> currentOwner{external::Owner::Native};
-inline std::atomic<bool> f6Binding{false};
+inline std::atomic<bool> f6Binding{false},inputCompatibility{true};
+inline std::atomic<bool> textInputBlocked{false};
+inline std::atomic<const char*> textInputStatus{"not sampled"};
+inline textinput::Probe textProbe; // all mutable probe state under motionMutex
+inline textinput::Gate textGate;
+inline std::uint64_t textSampleAt=0;
+inline textinput::Focus textFocus=textinput::Focus::Unknown;
 // Key is configured by hud.json freeCamera.hotkey; existing enable flag retained.
 inline std::atomic<int> hotkeyVk{hotkey::defaultVk};
 inline std::atomic<bool> hotkeyConfigValid{true};
@@ -137,7 +144,7 @@ inline bool foreground(){
 }
 inline bool key(int code){return code>0&&(GetAsyncKeyState(code)&0x8000)!=0;}
 // Called under motionMutex. Caps is a held modifier, not a toggle/LED state.
-inline void sampleMovementLocked(){const auto& k=movementKeys;latestInput.forward=float(int(key(k.forward))-int(key(k.back)));latestInput.side=float(int(key(k.right))-int(key(k.left)));latestInput.up=float(int(key(k.up))-int(key(k.down)));latestInput.speedScale=key(k.walk)?k.walkScale:1.f;}
+inline void sampleMovementLocked(){if(textInputBlocked.load()){latestInput={};return;}const auto& k=movementKeys;latestInput.forward=float(int(key(k.forward))-int(key(k.back)));latestInput.side=float(int(key(k.right))-int(key(k.left)));latestInput.up=float(int(key(k.up))-int(key(k.down)));latestInput.speedScale=key(k.walk)?k.walkScale:1.f;}
 inline bool enabled(){return requested.load()&&active.load();}
 inline activation::Phase currentPhase(){
  return activation::phase(requested.load(),bound.load(),active.load(),paused.load());
@@ -163,6 +170,30 @@ inline void resetMotionLocked(){
 inline void expireLeaseLocked(ULONGLONG at){
  const auto last=ownerPolicy.lastPoseMs;
  if(ownerPolicy.expire(at))source_camera::log("FreeCamera lease expired: now="+std::to_string(at)+" lastPose="+std::to_string(last));
+}
+// Read focus only on existing input/render paths; shared cache <= one sample/8ms.
+inline void refreshTextLocked(ULONGLONG at,bool demand){
+ const bool enabled=inputCompatibility.load()&&demand;
+ if(enabled&&(!textSampleAt||at<textSampleAt||at-textSampleAt>=8)){
+  textSampleAt=at;textFocus=textProbe.sample(at);
+  auto old=textInputStatus.exchange(textProbe.detail);
+  if(std::strcmp(old,textProbe.detail)!=0){
+   char line[220]{};std::snprintf(line,sizeof(line),"FREECAM_TEXT focus=%s panel=0x%08x table=0x%08x context=%u",textProbe.detail,unsigned(textProbe.panel),unsigned(textProbe.table),textProbe.context);
+   source_camera::log(line);
+  }
+ }
+ bool held=false;
+ if(enabled&&textGate.blocked&&textFocus!=textinput::Focus::Text){
+  const auto& k=movementKeys;
+  for(int vk:{k.forward,k.back,k.left,k.right,k.up,k.down,k.walk,hotkeyVk.load(),VK_ESCAPE})if(key(vk)){held=true;break;}
+ }
+ const bool blocked=textGate.update(enabled,textFocus,held);
+ if(textInputBlocked.exchange(blocked)!=blocked){
+  camera.halt();latestInput={};dropMouseLocked();renderClock.reset();currentMovementSpeed=0.f;
+  source_camera::log(blocked?"FREECAM_TEXT blocked: preserve camera owner":"FREECAM_TEXT released");
+ }
+ ownerPolicy.setTextBlocked(blocked,at);
+ if(!enabled){textSampleAt=0;textFocus=textinput::Focus::Unknown;textInputStatus="not sampled";}
 }
 inline external::Owner selectOwnerLocked(ULONGLONG at){
  expireLeaseLocked(at);
@@ -278,6 +309,7 @@ inline bool statusExternal(L4D2VisualCameraStatusV1* output){
 }
 // Caller holds motionMutex; only configured movement keys count as activity.
 inline bool hasHumanInputLocked(const Cmd* cmd=nullptr){
+ if(textInputBlocked.load())return false;
  if(cmd&&(cmd->mousedx||cmd->mousedy))return true;
  // Share the recent keyboard sample between CreateMove and Present.
  // Mouse deltas above are never throttled.
@@ -331,7 +363,7 @@ inline void __fastcall overrideView(void* self,void*,void* setup){
  external::Owner owner;
  {
   std::lock_guard<std::mutex> lock(motionMutex);
-  owner=selectOwnerLocked(GetTickCount64());
+  const auto at=GetTickCount64();refreshTextLocked(at,true);owner=selectOwnerLocked(at);
  }
  if(owner==external::Owner::Native){active=false;return;}
  Vec origin{},angles{};ViewLayout layout{};
@@ -341,7 +373,7 @@ inline void __fastcall overrideView(void* self,void*,void* setup){
   disable("CViewSetup layout mismatch; disabled");return;
  }
  const auto now=GetTickCount64(),last=lastInput.load();
- if(!externalSession.load(std::memory_order_acquire)&&(!last||now<last||now-last>1000)){
+ if(!externalSession.load(std::memory_order_acquire)&&!textInputBlocked.load()&&(!last||now<last||now-last>1000)){
   active=false;message="Waiting for CreateMove";
   std::lock_guard<std::mutex> lock(motionMutex);
   camera.halt();renderClock.reset();dropMouseLocked();
@@ -374,7 +406,7 @@ inline void __fastcall overrideView(void* self,void*,void* setup){
    renderDeltaMs=tick.dt*1000.f;
    if(owner==external::Owner::External){
     // Pose is submitted by the provider; no manual movement integration.
-   }else if(paused.load()||externalMenuBlocked.load()||!foreground()){
+   }else if(textInputBlocked.load()||paused.load()||externalMenuBlocked.load()||!foreground()){
     dropMouseLocked();
     camera.halt();
    }else{
@@ -434,7 +466,7 @@ inline bool __fastcall createMove(void* self,void*,float dt,Cmd* cmd){
  external::Owner owner;
  {
   std::lock_guard<std::mutex> lock(motionMutex);
-  const auto at=GetTickCount64();expireLeaseLocked(at);
+  const auto at=GetTickCount64();expireLeaseLocked(at);refreshTextLocked(at,true);
   const bool input=focused&&ownerPolicy.desired&&hasHumanInputLocked(cmd);
   if(input||!focused||paused.load()||externalMenuBlocked.load())ownerPolicy.noteInput(at,input&&focused&&!paused.load()&&!externalMenuBlocked.load());
   else if(liveMap.load()&&bound.load())ownerPolicy.advance(at);
@@ -461,7 +493,7 @@ inline bool __fastcall createMove(void* self,void*,float dt,Cmd* cmd){
   mouseReceivedY.fetch_add(cmd->mousedy,std::memory_order_relaxed);
   ++mouseSamples;
   if(!cmd->mousedx&&!cmd->mousedy)++mouseZeroSamples;
-  if(owner==external::Owner::User&&!paused.load()&&focused){
+  if(owner==external::Owner::User&&!textInputBlocked.load()&&!paused.load()&&focused){
    sampleMovementLocked();
    pendingMouse.push(cmd->mousedx,cmd->mousedy);
   }else{
@@ -657,13 +689,17 @@ inline void frame(const dango::GameCameraFrame& f){
  }
 }
 inline void poll(bool escape,bool menu,bool gameForeground){
- externalMenuBlocked.store(escape||menu||!gameForeground,std::memory_order_release);
  ++keyPolls;
  static bool held=false;
  static int previousVk=0;
  const bool session=externalSession.load(std::memory_order_acquire);
  const bool cameraWanted=requested.load(std::memory_order_acquire)||session;
  const bool keyEnabled=f6Binding.load(std::memory_order_acquire)||session;
+ bool typing=false;
+ {std::lock_guard<std::mutex> lock(motionMutex);refreshTextLocked(GetTickCount64(),cameraWanted||keyEnabled);typing=textInputBlocked.load();}
+ // Escape used to close chat must not be treated as an AFK interruption.
+ escape=escape&&!typing;
+ externalMenuBlocked.store(escape||menu||!gameForeground,std::memory_order_release);
  if(!cameraWanted&&!keyEnabled){held=false;previousVk=0;paused=false;return;}
  const int vk=hotkeyVk.load(std::memory_order_acquire);
  const bool now=vk>0&&key(vk);
@@ -686,14 +722,14 @@ inline void poll(bool escape,bool menu,bool gameForeground){
   selectOwnerLocked(at);
  }
  // Native play with only the optional hotkey armed has no camera motion to reset.
- if(!cameraWanted){paused=false;if(edge&&keyEnabled&&hotkeyConfigValid.load(std::memory_order_acquire)&&gameForeground&&!escape&&!menu){++keyToggles;toggle();}return;}
+ if(!cameraWanted){paused=false;if(edge&&keyEnabled&&hotkeyConfigValid.load(std::memory_order_acquire)&&gameForeground&&!escape&&!menu&&!typing){++keyToggles;toggle();}return;}
  const bool previouslyPaused=paused.exchange(shouldPause);
  if(shouldPause&&!previouslyPaused){
   std::lock_guard<std::mutex> lock(motionMutex);
   camera.halt();latestInput={};dropMouseLocked();
   renderClock.reset();currentMovementSpeed=0.f;
  }
- if(edge&&(f6Binding.load(std::memory_order_acquire)||externalSession.load(std::memory_order_acquire))&&hotkeyConfigValid.load(std::memory_order_acquire)&&gameForeground&&!escape&&!menu){++keyToggles;toggle();}
+ if(edge&&(f6Binding.load(std::memory_order_acquire)||externalSession.load(std::memory_order_acquire))&&hotkeyConfigValid.load(std::memory_order_acquire)&&gameForeground&&!escape&&!menu&&!typing){++keyToggles;toggle();}
 }
 inline void stop(){
  apiLive=false;

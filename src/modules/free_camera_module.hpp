@@ -14,6 +14,7 @@ inline std::optional<std::string> page(std::uintptr_t id){
    item(freecamera::requested.load()?u8"FreeCamera：[开启]":freecamera::externalSession.load()?"FreeCamera: AFK pending":u8"FreeCamera：[关闭]",931)+
    item(std::string(u8"快捷键启用：[")+(freecamera::f6Binding.load()?u8"开]":u8"关]（默认）")+"  "+freecamera::hotkey::label(freecamera::hotkeyVk.load()),937)+
    row(freecamera::hotkeyConfigValid.load()?u8"按键可在 hud.json 修改；外部会话中允许快捷键退出":u8"快捷键配置无效：已禁用，请检查 hud.json")+
+   item(freecamera::inputCompatibility.load()?u8"输入兼容：[开]":u8"输入兼容：[关]",941)+
    item(freecamera::hideViewmodel.load()?u8"隐藏第一人称手臂和武器：[开]":u8"隐藏第一人称手臂和武器：[关]",935)+
    item(freecamera::externalPermission.load()?u8"外部接口（ABI）：[允许]":u8"外部接口（ABI）：[关闭]（默认）",938)+
    row(u8"放开键鼠后交还外部（1-30秒）："+std::to_string(freecamera::externalIdleSeconds())+"s")+
@@ -44,6 +45,7 @@ inline std::optional<std::string> page(std::uintptr_t id){
       " / idle="+std::to_string(freecamera::externalIdleSeconds())+"s")+
 
   row(std::string("State: ")+freecamera::message.load())+
+  row(std::string("Input focus: ")+freecamera::textInputStatus.load()+(freecamera::textInputBlocked.load()?" / blocked":" / normal"))+
   row(std::string("Locator: ")+freecamera::locateDetail.load())+
   row("Camera layout: "+std::string(freecamera::detectedLayout.load()))+
   row("Menu/Hotkey poll/Hotkey edge: "+std::to_string(freecamera::menuToggles.load())+"/"+
@@ -78,6 +80,7 @@ inline bool action(std::uintptr_t id){
  if(id==939){freecamera::setExternalIdleSeconds(freecamera::externalIdleSeconds()+1);return true;}
  if(id==940){freecamera::setExternalIdleSeconds(freecamera::externalIdleSeconds()-1);return true;}
  if(id==937){freecamera::f6Binding=!freecamera::f6Binding.load();saveMessage=u8"快捷键启用状态已更新，保存设置后持久化";return true;}
+ if(id==941){freecamera::inputCompatibility=!freecamera::inputCompatibility.load();saveMessage=u8"输入兼容设置已更改；保存设置后持久化";return true;}
  if(id==935){
   freecamera::hideViewmodel=!freecamera::hideViewmodel.load();
   saveMessage=u8"已更改第一人称手臂/武器隐藏选项；保存设置后持久化";
@@ -91,12 +94,14 @@ inline modules::Module create(){
  m.page=page;m.action=action;
  m.frame=freecamera::frame;
  m.load=[](const nlohmann::json& j){
-  bool hide=true,binding=false,valid=true,externalAllowed=false;
+  bool hide=true,binding=false,valid=true,externalAllowed=false,inputCompat=true;
   unsigned idleSeconds=3;
   int keycode=freecamera::hotkey::defaultVk;
   freecamera::MovementKeys movement;
   auto root=j.find("freeCamera");
   if(root!=j.end()&&root->is_object()){
+   auto input=root->find("inputCompatibility");
+   if(input!=root->end()&&input->is_boolean())inputCompat=input->get<bool>();
    auto keybind=root->find("f6Binding");
    if(keybind!=root->end()&&keybind->is_boolean())binding=keybind->get<bool>();
    auto value=root->find("hideViewmodel");
@@ -122,7 +127,7 @@ inline modules::Module create(){
    }
   }
   freecamera::setMovementKeys(movement);
-  freecamera::hideViewmodel=hide;
+  freecamera::hideViewmodel=hide;freecamera::inputCompatibility=inputCompat;
   freecamera::hotkeyVk=keycode;
   freecamera::hotkeyConfigValid=valid;
   freecamera::f6Binding=binding;
@@ -134,6 +139,7 @@ inline modules::Module create(){
    j["freeCamera"]=nlohmann::json::object();
   auto keys=freecamera::getMovementKeys();auto label=[](int vk){return freecamera::hotkey::normalize(freecamera::hotkey::label(vk));};
   j["freeCamera"]["movement"]={{"forward",label(keys.forward)},{"back",label(keys.back)},{"left",label(keys.left)},{"right",label(keys.right)},{"up",label(keys.up)},{"down",label(keys.down)},{"walk",label(keys.walk)},{"walkScale",keys.walkScale}};
+  j["freeCamera"]["inputCompatibility"]=freecamera::inputCompatibility.load();
   j["freeCamera"]["hideViewmodel"]=freecamera::hideViewmodel.load();
   j["freeCamera"]["f6Binding"]=freecamera::f6Binding.load();
   j["freeCamera"]["externalEnabled"]=freecamera::externalPermission.load();
