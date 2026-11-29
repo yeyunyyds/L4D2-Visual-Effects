@@ -4,7 +4,7 @@ using namespace visual::firstperson::recovery;
 int main(){
  Policy p;assert(p.beginEpoch(5));assert(!p.beginEpoch(5));
  assert(p.due(100));assert(p.sample(100,true,false)==Action::None);
- assert(!p.due(1099)&&p.due(1100));
+ assert(!p.due(1099)); // run() performs the single scheduled poll at 1100.
  auto run=[&](std::uint64_t start,Action expected){
   for(auto t=start;t<start+5000;t+=100){assert(p.due(t));assert(p.sample(t,false,true)==Action::None);}
   assert(p.sample(start+5000,false,true)==expected);
