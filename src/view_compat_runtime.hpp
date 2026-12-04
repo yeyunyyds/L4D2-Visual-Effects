@@ -3,6 +3,7 @@
 // camera-state indicator. This never calls an unverified engine virtual
 // and never writes/redirects game memory. No external camera add-on hooks or dependencies.
 #include "view_compat.hpp"
+#include "fpb_test_view_policy.hpp"
 #include "module_verification.hpp"
 #include "dango/source_entities.hpp"
 #include <atomic>
@@ -18,9 +19,12 @@ inline std::atomic<unsigned> generation{1};
 inline std::atomic<const char*> status{"View compatibility disabled"};
 inline std::atomic<int> shoulderValue{-1};
 inline std::atomic<int> horizontalUnits{-1},eyeHeightUnits{-1};
+inline TestLatch testLatch{};
+inline std::atomic<TestReason> testReason{TestReason::Unverified};
+inline std::atomic<int> testAction{-1};
 inline CameraLatch latch{}; // Game-thread only: never modified from Studio draw.
 inline void reset() noexcept {
- latch.reset();enteringFirst=false;
+ latch.reset();testLatch.reset();testReason=TestReason::Unverified;testAction=-1;enteringFirst=false;
  if(mode.exchange(Mode::Unknown,std::memory_order_acq_rel)!=Mode::Unknown)
   generation.fetch_add(1,std::memory_order_acq_rel);
  status="View mode unverified";
@@ -98,5 +102,27 @@ inline Mode detectAndCommit(const dango::GameCameraFrame& camera,
   source_camera::log(info);
  }
  return resolved;
+}
+inline void publishTest(Mode resolved) noexcept {
+ auto previous=mode.exchange(resolved,std::memory_order_acq_rel);
+ enteringFirst=false; // no provisional cosmetics while action return is pending
+ auto old=testReason.exchange(testLatch.reason);
+ if(previous!=resolved)generation.fetch_add(1,std::memory_order_acq_rel);
+ if(previous!=resolved||old!=testLatch.reason){
+  char line[200]{};std::snprintf(line,sizeof(line),"FPB_TEST view=%s reason=%s action=%d shoulder=%d xy=%d eyeZ=%d",
+   label(resolved),testLabel(testLatch.reason),testAction.load(),shoulderValue.load(),horizontalUnits.load(),eyeHeightUnits.load());
+  source_camera::log(line);
+ }
+}
+inline Mode detectTest(const dango::GameCameraFrame& camera,const std::optional<dango::Vec3>& origin,
+                       const std::optional<bool>& shoulder,int action) noexcept {
+ dango::CameraPose pose{};Observation geo{};
+ const bool valid=camera.active&&origin.has_value()&&dango::cameraPose(camera,pose);
+ if(valid)geo=classify(pose,origin,std::nullopt);
+ shoulderValue=shoulder?int(*shoulder):-1;testAction=action;
+ horizontalUnits=std::isfinite(geo.horizontal)?int(geo.horizontal):-1;
+ eyeHeightUnits=std::isfinite(geo.eyeHeight)?int(geo.eyeHeight):-1;
+ const auto resolved=testLatch.update(action,shoulderValue.load(),geo,valid,camera.tick,camera.epoch);
+ publishTest(resolved);return resolved;
 }
 } // namespace visual::viewcompat

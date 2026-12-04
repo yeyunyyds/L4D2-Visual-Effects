@@ -3,6 +3,8 @@
 using namespace visual::firstperson;
 int main(){
  using freecamerabody::Mode;
+ assert(visibility::allowNativeGate(Mode::NormalView,CompatibilityMode::Test,visual::viewcompat::Mode::First,1));
+ assert(!visibility::allowNativeGate(Mode::NormalView,CompatibilityMode::Test,visual::viewcompat::Mode::Third,0));
  assert(visibility::allowNativeGate(Mode::WorldAnchored,CompatibilityMode::Strict,visual::viewcompat::Mode::Unknown,-1));
  assert(visibility::allowNativeGate(Mode::WorldAnchored,CompatibilityMode::Strict,visual::viewcompat::Mode::Third,1));
  assert(!visibility::allowNativeGate(Mode::NativeThirdPerson,CompatibilityMode::Strict,visual::viewcompat::Mode::First,0));

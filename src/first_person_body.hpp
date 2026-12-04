@@ -21,7 +21,7 @@ inline std::atomic<bool> worldBodyActive{false},validatedLocal{false};
 inline freecamerabody::Transition cameraTransition;
 // Only the game-thread class lookup publishes offsets. Draw-time code uses
 // the identity/serial-validated entity and safe reader, never the class map.
-inline std::atomic<int> flagsOffset{-1},originOffset{-1},velocityOffset{-1},probeShoulder{-1};
+inline std::atomic<int> flagsOffset{-1},originOffset{-1},velocityOffset{-1},probeShoulder{-1},actionOffset{-1};
 inline std::atomic<unsigned> cosmeticGeneration{0},recoveryGeneration{0};
 // Runtime-only suspension; never serialized as the requested FPB preference.
 inline std::atomic<bool> recoverySuspended{false};
@@ -31,7 +31,37 @@ inline std::atomic<presentation::Path> frameDrawPath{presentation::Path::Native}
 inline void clear() noexcept{
  frameDrawPath=presentation::Path::Native;
  if(validatedLocal.exchange(false)){viewcompat::reset();++cosmeticGeneration;}
- worldBodyActive=false;currentHandle=0xffffffffu;currentEpoch=0;localBase=0;localTick=0;flagsOffset=-1;originOffset=-1;velocityOffset=-1;probeShoulder=-1;
+ worldBodyActive=false;currentHandle=0xffffffffu;currentEpoch=0;localBase=0;localTick=0;flagsOffset=-1;originOffset=-1;velocityOffset=-1;probeShoulder=-1;actionOffset=-1;
+}
+// The action property is resolved from a verified local class schema. Recheck
+// the handle serial before a live read outside the post-render validation.
+inline int readAction(std::uint32_t entity,int offset) noexcept {
+ if(!entity||offset<0||std::uint64_t(entity)+unsigned(offset)+4>0x100000000ull)return -1;
+ std::uint32_t word=0;
+ if(!source_entities::wire::load(source_entities::reader,entity+unsigned(offset),word)||word>32)return -1;
+ return int(word);
+}
+inline bool testIdentity() noexcept {
+ auto base=localBase.load();auto handle=currentHandle.load();auto now=GetTickCount64(),tick=localTick.load();
+ if(!validatedLocal.load()||!base||handle==0xffffffffu||!source_entities::list||
+    currentEpoch.load()!=source_camera::epoch||now<tick||now-tick>250)return false;
+ auto entries=std::uint32_t(std::int64_t(std::uintptr_t(source_entities::list))+source_entities::profile::EntryBaseDelta);
+ source_entities::wire::Entry e{};
+ return source_entities::wire::load(source_entities::reader,entries+(handle&4095u)*sizeof(e),e)&&e.entity==base&&e.serial==(handle>>12);
+}
+inline bool testActionDuringDraw() noexcept {
+ return testIdentity()&&readAction(localBase.load(),actionOffset.load())==1;
+}
+// Existing outer pre-render callback, before any Studio draw. Only a
+// positively observed action may revoke the test plan here; no new hooks.
+inline void testPreRender(bool detached) noexcept {
+ if(detached||!effectiveEnabled()||frameCompatibility.load()!=CompatibilityMode::Test||
+    std::atomic_load(&options)->compatibilityMode!=CompatibilityMode::Test||!testActionDuringDraw())return;
+ viewcompat::testAction=1;
+ const auto m=viewcompat::testLatch.forceAction(GetTickCount64(),currentEpoch.load());
+ viewcompat::publishTest(m);
+ frameDrawPath=presentation::Path::Native;
+ native::disable();
 }
 inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequested=false,bool forceWorldBody=false) noexcept {
  // Reset the first-/third-person evidence on BOTH F6 edges. The detached
@@ -80,13 +110,15 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
  const bool compat=compatibilityEnabled(cfg->compatibilityMode);
  // Cache offsets only across the same game-thread schema generation and class.
  static std::uint64_t schemaGeneration=~std::uint64_t{0};
- static int schemaClass=-1,cachedFlags=-1,cachedOrigin=-1,cachedVelocity=-1;
+ static int schemaClass=-1,cachedFlags=-1,cachedOrigin=-1,cachedVelocity=-1,cachedAction=-1;
  if(schemaGeneration!=source_entities::classSchemaGeneration||schemaClass!=actor->classId||cachedOrigin<0){
  schemaGeneration=source_entities::classSchemaGeneration;schemaClass=actor->classId;
- cachedFlags=cachedOrigin=cachedVelocity=-1;
+ cachedFlags=cachedOrigin=cachedVelocity=cachedAction=-1;
  for(const auto& pair:source_entities::classes)if(pair.second.name=="CTerrorPlayer"&&pair.second.id==actor->classId&&pair.second.schema){
   const auto& fields=pair.second.fields;
   auto flags=fields.find("m_fFlags"),origin=fields.find("m_vecOrigin");
+  auto action=fields.find("m_iCurrentUseAction");
+  if(action!=fields.end()&&action->second.type==0&&action->second.offset<=65532u)cachedAction=int(action->second.offset);
   auto velocity=fields.find("m_vecVelocity[0]");
   if(velocity==fields.end()||velocity->second.type!=2)velocity=fields.find("m_vecVelocity");
   if(velocity!=fields.end()&&velocity->second.type==2&&velocity->second.offset<=65524u)cachedVelocity=int(velocity->second.offset);
@@ -95,12 +127,12 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
   break;
  }
  }
- flagsOffset=cachedFlags;originOffset=cachedOrigin;velocityOffset=cachedVelocity;
+ flagsOffset=cachedFlags;originOffset=cachedOrigin;velocityOffset=cachedVelocity;actionOffset=cachedAction;
  const auto actualShoulder=viewcompat::readShoulder();probeShoulder=actualShoulder?(*actualShoulder?1:0):-1;
  const auto shoulder=(freeCameraRequested&&compat)?
     actualShoulder:std::optional<bool>{};
  const auto bodyMode=freecamerabody::choose(freeCameraRequested,
-                                            compat,shoulder);
+                                            compat,cfg->compatibilityMode==CompatibilityMode::Test?std::optional<bool>{}:shoulder);
  if(bodyMode!=freecamerabody::Mode::NormalView){
   viewcompat::shoulderValue=shoulder?(*shoulder?1:0):-1;
   viewcompat::horizontalUnits=-1;viewcompat::eyeHeightUnits=-1;
@@ -120,7 +152,9 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
      std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z)&&
      std::max({std::abs(v.x),std::abs(v.y),std::abs(v.z)})<=1000000.f)origin=v;
   if(!origin && frame->tick+75>=camera.tick)origin=actor->networkOrigin;
-  const auto viewed=viewcompat::detectAndCommit(camera,origin,actualShoulder);
+  const auto viewed=cfg->compatibilityMode==CompatibilityMode::Test?
+     viewcompat::detectTest(camera,origin,actualShoulder,readAction(entry.entity,cachedAction)):
+     viewcompat::detectAndCommit(camera,origin,actualShoulder);
   viewcompat::status=viewed==viewcompat::Mode::First?"第一人称：身体显示已启用":
       viewed==viewcompat::Mode::Third?(cfg->compatibilityMode==CompatibilityMode::Loose?
         "第三人称：原生门控持续放行，不修改模型":"第三人称：恢复原生绘制"):

@@ -14,6 +14,7 @@ inline bool allowNativeGate(freecamerabody::Mode cameraMode,
  if(cameraMode==freecamerabody::Mode::WorldAnchored)return true;
  // Loose reproduces b81d8ec4's persistent gate in ordinary game views.
  if(compatibilityMode==CompatibilityMode::Loose)return true;
+ if(compatibilityMode==CompatibilityMode::Test)return committedView==viewcompat::Mode::First;
  // Explicit native shoulder view always belongs to the game in strict/off.
  if(nativeShoulder==1)return false;
  // Optional compatibility avoids opening the branch until first person

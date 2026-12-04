@@ -13,13 +13,13 @@ struct ModelProfile {
 inline bool validModelKey(const std::string& name){
  return !name.empty()&&name.size()<=180&&std::all_of(name.begin(),name.end(),[](unsigned char c){return c>=32 && c!=127;});
 }
-enum class CompatibilityMode { Off, Strict, Loose };
+enum class CompatibilityMode { Off, Strict, Loose, Test };
 inline bool compatibilityEnabled(CompatibilityMode mode) noexcept {return mode!=CompatibilityMode::Off;}
 inline const char* compatibilityLabel(CompatibilityMode mode) noexcept {
- switch(mode){case CompatibilityMode::Strict:return "strict";case CompatibilityMode::Loose:return "loose";default:return "off";}
+ switch(mode){case CompatibilityMode::Strict:return "strict";case CompatibilityMode::Loose:return "loose";case CompatibilityMode::Test:return "test";default:return "off";}
 }
 inline const char* compatibilityMenuLabel(CompatibilityMode mode) noexcept {
- switch(mode){case CompatibilityMode::Strict:return u8"第三人称视角兼容：[严格]";case CompatibilityMode::Loose:return u8"第三人称视角兼容：[宽松]";default:return u8"第三人称视角兼容：[关闭]";}
+ switch(mode){case CompatibilityMode::Strict:return u8"第三人称视角兼容：[严格]";case CompatibilityMode::Loose:return u8"第三人称视角兼容：[宽松]";case CompatibilityMode::Test:return u8"第三人称视角兼容：[测试]";default:return u8"第三人称视角兼容：[关闭]";}
 }
 struct Settings {
  bool enabled=false,hideHead=true,hideArms=true;
@@ -91,6 +91,13 @@ template<class Json> Settings readSettings(const Json& root){
   if(value=="strict")s.compatibilityMode=CompatibilityMode::Strict;
   else if(value=="loose")s.compatibilityMode=CompatibilityMode::Loose;
   else if(value=="off")s.compatibilityMode=CompatibilityMode::Off;
+  else if(value=="test"){
+#ifdef VISUAL_FPB_ACTION_DIAGNOSTIC
+   s.compatibilityMode=CompatibilityMode::Test;
+#else
+   s.compatibilityMode=CompatibilityMode::Strict;
+#endif
+  }
  }
  readBool("hideHead",s.hideHead);readBool("hideArms",s.hideArms);
  readBool("autoRecovery",s.autoRecovery);readBool("dynamicAnchor",s.dynamicAnchor);readBool("followCameraYaw",s.followCameraYaw);
@@ -136,7 +143,11 @@ inline bool adjust(Settings& s,std::uintptr_t id){
  case 883:s.forward=s.right=s.up=0;break;
  case 884:s.hideHead=!s.hideHead;break;case 885:s.hideArms=!s.hideArms;break;
  case 886:s.compatibilityMode=s.compatibilityMode==CompatibilityMode::Off?CompatibilityMode::Strict:
-     s.compatibilityMode==CompatibilityMode::Strict?CompatibilityMode::Loose:CompatibilityMode::Off;break;
+     s.compatibilityMode==CompatibilityMode::Strict?CompatibilityMode::Loose:
+#ifdef VISUAL_FPB_ACTION_DIAGNOSTIC
+     s.compatibilityMode==CompatibilityMode::Loose?CompatibilityMode::Test:
+#endif
+     CompatibilityMode::Off;break;
  case 887:s.dynamicAnchor=!s.dynamicAnchor;break;
  case 888:s.followCameraYaw=!s.followCameraYaw;break;
  case 889:s.fallbackEyeHeight+=1;break;case 890:s.fallbackEyeHeight-=1;break;

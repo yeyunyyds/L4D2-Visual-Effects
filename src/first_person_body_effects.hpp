@@ -65,6 +65,7 @@ inline bool select(std::uint32_t renderable,Context& ctx) noexcept {
  if(!ctx.camera->active||ctx.camera->epoch!=currentEpoch.load(std::memory_order_acquire))return false;
  auto tick=GetTickCount64(),sample=localTick.load(std::memory_order_acquire);
  if(tick<sample||tick-sample>500)return false;
+ if(ctx.options->compatibilityMode==CompatibilityMode::Test&&testActionDuringDraw())return false;
  ctx.handle=currentHandle.load(std::memory_order_acquire);
  auto index=ctx.handle&4095u;
  if(ctx.handle==0xffffffffu||index>=source_entities::profile::MaxNetworked||!source_entities::list)return false;
@@ -207,9 +208,16 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
  // intentionally Unknown. Use positive same-draw evidence for pass isolation
  // without changing the user's compatibility/visibility policy.
  const bool committedFirst=ctx.plan==presentation::Path::Full;
+ // Test uses independent geometry for pass isolation; raw Shoulder remains telemetry.
+ const bool testMode=settings->compatibilityMode==CompatibilityMode::Test;
+ if(testMode&&measuredCamera){
+  const auto motion=distanceprobe::sampleMotion(ctx.base,ctx.handle,ctx.camera->epoch,fpbDebug);
+  measured.view=viewcompat::classify(measuredPose,motion.origin,std::nullopt);
+ }
+ const int passShoulder=testMode?0:measured.shoulder;
  const bool observedFirst=measuredCamera&&measured.view.evidence==viewcompat::Mode::First;
  const bool secondaryPass=measuredCamera&&mainView.isSecondary(
-      committedFirst,measured.shoulder,measured.originKnown,
+      committedFirst,passShoulder,measured.originKnown,
       measured.view.horizontal,measured.view.eyeHeight,measuredPose.eye,
       ctx.camera->epoch,ctx.handle,studio->checksum,wallNow,measured.flags);
  if(secondaryPass){
@@ -229,7 +237,7 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
   original(bones,origin);return;
  }
  if(measuredCamera){
-  mainView.observe(committedFirst&&observedFirst,measured.shoulder,
+  mainView.observe(committedFirst&&observedFirst,passShoulder,
     measured.originKnown,measured.view.horizontal,measured.view.eyeHeight,
     measuredPose.eye,ctx.camera->epoch,ctx.handle,studio->checksum,wallNow);
  }
@@ -241,17 +249,17 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
  const auto pathPlan=ctx.plan;
  decision.full=pathPlan==presentation::Path::Full;
  decision.reason=decision.full?"committed-first":"native-view";
- if(compatibilityMode==CompatibilityMode::Strict){
+ if(compatibilityMode==CompatibilityMode::Strict||testMode){
   // Same-draw geometry is only an isolation signal, never a view transition.
   // Unverified passes cannot update main alignment history.
-  if(decision.full&&measuredCamera&&measured.view.evidence==viewcompat::Mode::Third){
+  if(!testMode&&decision.full&&measuredCamera&&measured.view.evidence==viewcompat::Mode::Third){
    original(bones,origin);return;
   }
   if(measuredCamera&&decision.full){
-   cameraGap.observe(measured.view.evidence==viewcompat::Mode::First&&measured.shoulder==0,
+   cameraGap.observe(measured.view.evidence==viewcompat::Mode::First&&passShoulder==0,
     ctx.camera->epoch,ctx.handle,studio->checksum,wallNow);
   }else if(decision.full&&ready){
-   retainedCamera=cameraGap.accept(true,true,probeShoulder.load(),ctx.camera->epoch,ctx.handle,studio->checksum,wallNow,ctx.camera->tick);
+   retainedCamera=cameraGap.accept(true,true,testMode?0:probeShoulder.load(),ctx.camera->epoch,ctx.handle,studio->checksum,wallNow,ctx.camera->tick);
    if(retainedCamera)++cameraGraceApplied;else ++cameraGraceDenied;
   }
   // Provisional returning view: require near-centered current geometry and a

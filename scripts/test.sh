@@ -8,5 +8,8 @@ for suite in view_compat tank_occlusion free_camera_body_policy free_camera_view
   "./build/${suite}_test"
 done
 
+"${CXX:-g++}" -std=c++17 -Wall -Wextra -Werror -pedantic -g -fsanitize=address,undefined -DVISUAL_FPB_ACTION_DIAGNOSTIC -Isrc -isystem vendor -isystem vendor/dango tests/fpb_test_view_policy_test.cpp -o build/fpb_test_view_policy_test
+./build/fpb_test_view_policy_test
+
 "${CXX:-g++}" -std=c++17 -O1 -g -fsanitize=address,undefined -Isrc -isystem vendor -isystem vendor/dango -Ivendor/imgui tests/menu_font_test.cpp vendor/imgui/imgui.cpp vendor/imgui/imgui_draw.cpp vendor/imgui/imgui_tables.cpp vendor/imgui/imgui_widgets.cpp -o build/menu_font_test
 ./build/menu_font_test

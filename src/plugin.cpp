@@ -75,7 +75,11 @@ class Plugin final:public IL4NPlugin {
  std::atomic<bool> stopStarted{false};HANDLE worker=nullptr;
  void connect(){visual::lifetime::Guard guard;if(!guard)return;source_camera::shutdownListener=shutdownFromEngine;source_camera::logger=note;source_camera::frameListener=onFrame;source_camera::captureDemand=cameraCaptureNeeded;
 #ifdef VISUAL_FPB_ACTION_DIAGNOSTIC
- source_camera::actionPreRender=visual::firstperson::actiondiag::pre;visual::render::actionDrawObserver=visual::firstperson::actiondiag::draw;
+ source_camera::actionPreRender=+[]{
+   visual::lifetime::Guard guard;if(!guard)return;
+   visual::firstperson::testPreRender(visual::freecamera::requested.load(std::memory_order_acquire));
+   visual::firstperson::actiondiag::pre();
+ };visual::render::actionDrawObserver=visual::firstperson::actiondiag::draw;
 #endif
  if(!source_camera::clientModule)source_camera::clientModule=GetModuleHandleW(L"client.dll");if(!source_camera::engineModule)source_camera::engineModule=GetModuleHandleW(L"engine.dll");source_camera::connect();visual::render::connect();}
  // Periodic per-target and interface snapshots are DEBUG-only; INFO events stay active.
