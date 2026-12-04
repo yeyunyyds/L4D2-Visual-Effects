@@ -23,6 +23,7 @@ inline modules::Module create(){modules::Module m;m.id="deformation";m.menuOrder
  m.adjust=deform::adjust;
  m.needsEntities=[] {return deform::any(*std::atomic_load(&deform::options))||!deform::clean.load();};
  m.needsCompatibility=[] {return deform::live.load();};
+ m.needsFrame=[] {return deform::any(*std::atomic_load(&deform::options))||!deform::clean.load();};
  m.frame=[](const dango::GameCameraFrame& frame){auto camera=frame;if(!render::bound)camera.active=false;deform::onFrame(camera,render::boneLimit);};
  m.load=[](const nlohmann::json& j){std::atomic_store(&deform::options,std::make_shared<const deform::Settings>(deform::readSettings(j)));};
  m.save=[](nlohmann::json& j){deform::writeSettings(j,*std::atomic_load(&deform::options));};

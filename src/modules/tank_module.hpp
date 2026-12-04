@@ -12,7 +12,7 @@ inline modules::Module create(){modules::Module m;m.id="tank";m.menuOrder=2;
  m.page=[](std::uintptr_t id)->std::optional<std::string>{if(id==328)return tank::menu(id);if(id==320||id==322||id==323||id==324)return tank::menu(id);if(id==321)return tank::visualMenu();if(tank::finePage(id))return tank::visualFineMenu(id);return std::nullopt;};
  m.action=[](std::uintptr_t id){if(tank::visualAction(id)){ui::saveMessage=u8"Tank 样式未保存";return true;}if(tank::action(id)){ui::saveMessage=u8"Tank预测设置未保存";return true;}return false;};
  m.adjust=tank::visualAdjust;
- m.observing=active;m.observeModel=tank::observeModel;m.observeStudio=tank::observeStudio;
+ m.observing=[] {return active()&&tank::hasObserverTargets();};m.observeModel=tank::observeModel;m.observeStudio=tank::observeStudio;
  m.needsCombat=active;m.needsEntities=active;
  m.frame=[](const dango::GameCameraFrame& f){tank::onFrame(f);visibility::onFrame(f);};
  m.tick=tank::poll;m.pollInterval=[] {return std::atomic_load(&tank::options)->enabled?20u:200u;};

@@ -25,12 +25,27 @@ inline void observeAnchor(const Record& record,std::uint32_t epoch,const Vec3& o
  if(!record.networkOrigin||!validRenderAnchor(pose,epoch,record.handle,now,*record.networkOrigin))return;
  std::lock_guard<std::mutex> lock(animationMutex);if(renderAnchors.size()>16)renderAnchors.clear();renderAnchors[record.handle]=pose;
 }
+struct ObserverIndex {
+ std::shared_ptr<const Frame> frame;
+ std::map<unsigned,const Record*> byIndex;
+};
+inline auto emptyObserverIndex=std::make_shared<const ObserverIndex>();
+inline std::shared_ptr<const ObserverIndex> observerIndex=emptyObserverIndex;
+inline bool hasObserverTargets(){return !std::atomic_load(&observerIndex)->byIndex.empty();}
+inline void refreshObserverIndex(const std::shared_ptr<const Frame>& frame){
+ if(std::atomic_load(&observerIndex)->frame==frame)return;
+ auto next=std::make_shared<ObserverIndex>();next->frame=frame;
+ for(const auto& r:frame->records)if(tank(r))next->byIndex.emplace(r.index,&r);
+ std::atomic_store(&observerIndex,std::shared_ptr<const ObserverIndex>(std::move(next)));
+}
 inline void observeModel(std::uint32_t,int index,const Vec3& origin){
  if(faulted||!std::atomic_load(&options)->enabled)return;auto frame=std::atomic_load(&source_entities::combatSnapshot);auto camera=std::atomic_load(&source_camera::snapshot);auto now=GetTickCount64();
  if(!camera->active||camera->epoch!=frame->epoch||now<frame->tick||now-frame->tick>250)return;
- for(const auto& r:frame->records)if(r.index==unsigned(index)&&tank(r)){
-  if(!source_entities::list)break;auto object=std::uint32_t(reinterpret_cast<std::uintptr_t>(source_entities::list));auto entries=std::uint32_t(std::int64_t(object)+source_entities::profile::EntryBaseDelta);source_entities::wire::Entry entry;
-  if(source_entities::wire::load(source_entities::reader,entries+r.index*sizeof(entry),entry)&&entry.entity&&entry.serial==r.serial)observeAnchor(r,frame->epoch,origin);break;
+ auto targets=std::atomic_load(&observerIndex);if(targets->frame!=frame||index<0)return;
+ auto found=targets->byIndex.find(unsigned(index));if(found==targets->byIndex.end())return;
+ const auto& r=*found->second;{
+  if(!source_entities::list)return;auto object=std::uint32_t(reinterpret_cast<std::uintptr_t>(source_entities::list));auto entries=std::uint32_t(std::int64_t(object)+source_entities::profile::EntryBaseDelta);source_entities::wire::Entry entry;
+  if(source_entities::wire::load(source_entities::reader,entries+r.index*sizeof(entry),entry)&&entry.entity&&entry.serial==r.serial)observeAnchor(r,frame->epoch,origin);
  }
 }
 // The fast model path can bypass DrawModelExecute. Observe the existing Studio
@@ -59,8 +74,9 @@ inline void onFrame(const dango::GameCameraFrame& camera)try{
  static Predictor predictor;static std::shared_ptr<const Frame> previous;
  static std::uint32_t timerEpoch=0;static std::map<std::uint32_t,SwingStopwatch> timers;static std::map<std::uint32_t,LayerAttackDetector> layerDetectors;
  auto cfg=std::atomic_load(&options);auto frame=std::atomic_load(&source_entities::combatSnapshot);
- if(!cfg->enabled||!camera.active){predictor.reset();previous.reset();timers.clear();layerDetectors.clear();{std::lock_guard<std::mutex> lock(animationMutex);renderAnchors.clear();}if(std::atomic_load(&observedSnapshot)!=emptyObserved)std::atomic_store(&observedSnapshot,emptyObserved);if(std::atomic_load(&snapshot)!=emptyResult)std::atomic_store(&snapshot,emptyResult);return;}
- if(previous==frame||frame->epoch!=camera.epoch||camera.tick<frame->tick||camera.tick-frame->tick>250)return;previous=frame;
+ if(!cfg->enabled||!camera.active){if(std::atomic_load(&observerIndex)!=emptyObserverIndex)std::atomic_store(&observerIndex,emptyObserverIndex);if(!previous)return;predictor.reset();previous.reset();timers.clear();layerDetectors.clear();{std::lock_guard<std::mutex> lock(animationMutex);renderAnchors.clear();}if(std::atomic_load(&observedSnapshot)!=emptyObserved)std::atomic_store(&observedSnapshot,emptyObserved);if(std::atomic_load(&snapshot)!=emptyResult)std::atomic_store(&snapshot,emptyResult);return;}
+ if(frame->epoch!=camera.epoch||camera.tick<frame->tick||camera.tick-frame->tick>250){std::atomic_store(&observerIndex,emptyObserverIndex);return;}
+ refreshObserverIndex(frame);if(previous==frame)return;previous=frame;
  auto out=predictor.update(*frame,*std::atomic_load(&parameters),*cfg,warningRequested(*cfg)?localPlayerHandle(*frame):0xffffffffu);
  if(timerEpoch!=out.epoch){timers.clear();layerDetectors.clear();timerEpoch=out.epoch;}
  std::map<std::uint32_t,SwingStopwatch> nextTimers;std::map<std::uint32_t,ObservedTimer> readings;

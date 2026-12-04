@@ -23,6 +23,7 @@ struct Module {
  std::function<bool()> needsEntities,needsCombat,needsCompatibility;
  std::function<void()> prepare,quiesce,stop;
  std::function<void(const dango::GameCameraFrame&)> frame;
+ std::function<bool()> needsFrame;
  std::function<void(std::uint64_t)> tick;
  std::function<unsigned()> pollInterval;
  std::function<void(const nlohmann::json&)> load;
@@ -54,7 +55,7 @@ public:
  bool needsEntities()const{if(stopped)return false;for(auto& e:entries)if(e.needsEntities&&e.needsEntities())return true;return false;}
  bool needsCombat()const{if(quiet)return false;for(auto& e:entries)if(e.needsCombat&&e.needsCombat())return true;return false;}
  bool needsCompatibility()const{if(quiet)return false;for(auto& e:entries)if(e.needsCompatibility&&e.needsCompatibility())return true;return false;}
- void frame(const dango::GameCameraFrame& f){if(!stopped)for(auto& e:entries)if(e.frame)e.frame(f);}
+ void frame(const dango::GameCameraFrame& f){if(!stopped)for(auto& e:entries)if(e.frame&&(!e.needsFrame||e.needsFrame()))e.frame(f);}
  void tick(std::uint64_t t){if(!quiet)for(auto& e:entries)if(e.tick)e.tick(t);}
  unsigned pollInterval()const{unsigned result=200;for(auto& e:entries)if(e.pollInterval)result=std::min(result,e.pollInterval());return std::max(1u,result);}
  void load(const nlohmann::json& j){for(auto& e:entries)if(e.load)e.load(j);}
