@@ -31,12 +31,13 @@ int main(){
  // Explicit old user preference is never overwritten by the new default.
  auto saved=json{{"firstPersonBody",{{"enabled",true},{"clipEnabled",true},{"clipHeight",71.f},
     {"forward",3.f},{"right",-2.f},{"up",6.f},{"tltpvCompatibility",true}}},{"tankPrediction",{{"enabled",false}}}};
- auto cfg=readSettings(saved);assert(cfg.enabled&&cfg.compatibilityMode==CompatibilityMode::Strict);
+ auto cfg=readSettings(saved);assert(cfg.enabled&&cfg.compatibilityMode==CompatibilityMode::Hybrid);
  assert(cfg.forward==3.f&&cfg.right==-2.f&&cfg.up==6.f);
  assert(!adjust(cfg,862)&&!adjust(cfg,870)&&!adjust(cfg,875));
- assert(adjust(cfg,886)&&cfg.compatibilityMode==CompatibilityMode::Loose);
+ assert(adjust(cfg,886)&&cfg.compatibilityMode==CompatibilityMode::Native);
  assert(adjust(cfg,886)&&cfg.compatibilityMode==CompatibilityMode::Off);
- assert(adjust(cfg,886)&&cfg.compatibilityMode==CompatibilityMode::Strict);
+ assert(adjust(cfg,886)&&cfg.compatibilityMode==CompatibilityMode::Guess);
+ assert(adjust(cfg,886)&&cfg.compatibilityMode==CompatibilityMode::Hybrid);
  assert(adjust(cfg,876)&&cfg.forward==4.f);
  assert(adjust(cfg,883)&&cfg.forward==0&&cfg.right==0&&cfg.up==0);
  assert(adjust(cfg,882)&&cfg.step==5.f);
@@ -53,12 +54,22 @@ int main(){
  assert(!saved.at("firstPersonBody").contains("clipHeight"));
  assert(!saved.at("firstPersonBody").contains("tltpvCompatibility"));
  assert(saved.at("firstPersonBody").at("thirdPersonCompatibility")==true);
- assert(readSettings(saved).compatibilityMode==CompatibilityMode::Strict);
- assert(saved.at("firstPersonBody").at("thirdPersonCompatibilityMode")=="strict");
- cfg.compatibilityMode=CompatibilityMode::Loose;writeSettings(saved,cfg);
- assert(readSettings(saved).compatibilityMode==CompatibilityMode::Loose);
+ assert(readSettings(saved).compatibilityMode==CompatibilityMode::Hybrid);
+ assert(saved.at("firstPersonBody").at("thirdPersonCompatibilityMode")=="hybrid");
+ cfg.compatibilityMode=CompatibilityMode::Guess;writeSettings(saved,cfg);
+ assert(readSettings(saved).compatibilityMode==CompatibilityMode::Guess);
  saved["firstPersonBody"]["thirdPersonCompatibility"]=false;
- assert(readSettings(saved).compatibilityMode==CompatibilityMode::Loose);
+ assert(readSettings(saved).compatibilityMode==CompatibilityMode::Guess);
+ for(const auto& old:{"strict","test","hybrid"}){
+  saved["firstPersonBody"]["thirdPersonCompatibilityMode"]=old;
+  assert(readSettings(saved).compatibilityMode==CompatibilityMode::Hybrid);
+ }
+ for(const auto& old:{"loose","guess"}){
+  saved["firstPersonBody"]["thirdPersonCompatibilityMode"]=old;
+  assert(readSettings(saved).compatibilityMode==CompatibilityMode::Guess);
+ }
+ saved["firstPersonBody"]["thirdPersonCompatibilityMode"]="native";
+ assert(readSettings(saved).compatibilityMode==CompatibilityMode::Native);
  saved["firstPersonBody"]["thirdPersonCompatibilityMode"]="invalid";
  assert(readSettings(saved).compatibilityMode==CompatibilityMode::Off);
 

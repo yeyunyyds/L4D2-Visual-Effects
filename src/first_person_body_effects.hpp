@@ -73,7 +73,12 @@ inline bool select(std::uint32_t renderable,Context& ctx) noexcept {
  source_entities::wire::Entry entry{};
  if(!source_entities::wire::load(source_entities::reader,entries+index*sizeof(entry),entry)||
     entry.entity!=base||entry.serial!=(ctx.handle>>12))return false;
- if(ctx.options->compatibilityMode==CompatibilityMode::Test&&readAction(base,actionOffset.load())==1)return false;
+ if(compatibilityEnabled(ctx.options->compatibilityMode)&&readAction(base,actionOffset.load())==1)return false;
+ if(ctx.options->compatibilityMode==CompatibilityMode::Native){
+  // Live positive player evidence vetoes late changes, without calling
+  // the Input virtual or writing a patch on the Studio draw thread.
+  if(nativecamera::readPlayer(nativecamera::profile(base,false),base).external==1)return false;
+ }
  return true;
 }
 template<class Original> inline void draw(const void* info,visual::Matrix3x4* bones,
@@ -209,7 +214,7 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
  // without changing the user's compatibility/visibility policy.
  const bool committedFirst=ctx.plan==presentation::Path::Full;
  // Test uses independent geometry for pass isolation; raw Shoulder remains telemetry.
- const bool testMode=settings->compatibilityMode==CompatibilityMode::Test;
+ const bool testMode=compositePolicy(settings->compatibilityMode);
  if(testMode&&measuredCamera){
   const auto motion=distanceprobe::sampleMotion(ctx.base,ctx.handle,ctx.camera->epoch,fpbDebug);
   measured.view=viewcompat::classify(measuredPose,motion.origin,std::nullopt);
@@ -255,10 +260,12 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
  const auto pathPlan=ctx.plan;
  decision.full=pathPlan==presentation::Path::Full;
  decision.reason=decision.full?"committed-first":"native-view";
- if(compatibilityMode==CompatibilityMode::Strict||testMode){
+ if(testMode){
   // Same-draw geometry is only an isolation signal, never a view transition.
   // Unverified passes cannot update main alignment history.
-  if((!testMode||viewcompat::testReason.load()!=viewcompat::TestReason::ShoulderLock)&&
+  const auto nr=viewcompat::nativeReason.load();
+  const bool nativeFirst=compatibilityMode==CompatibilityMode::Native&&nr==viewcompat::NativeReason::BothFirst;
+  if(!nativeFirst&&viewcompat::testReason.load()!=viewcompat::TestReason::ShoulderLock&&
      decision.full&&measuredCamera&&measured.view.evidence==viewcompat::Mode::Third){
    original(bones,origin);return;
   }
@@ -276,7 +283,7 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
     measured.view.horizontal<=2.5f&&measured.headKnown&&measured.headDistance<=10.f;
  }else{
   cameraGap.reset();
-  if(compatibilityMode==CompatibilityMode::Loose&&frameCompatibility.load()!=compatibilityMode)decision.full=false;
+  if(compatibilityMode==CompatibilityMode::Guess&&frameCompatibility.load()!=compatibilityMode)decision.full=false;
  }
  if(fpbDebug){
   // Log only transitions: an unretained invalid camera draw is diagnostically

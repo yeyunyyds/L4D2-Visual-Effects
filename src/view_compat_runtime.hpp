@@ -4,6 +4,7 @@
 // and never writes/redirects game memory. No external camera add-on hooks or dependencies.
 #include "view_compat.hpp"
 #include "fpb_test_view_policy.hpp"
+#include "fpb_native_view_policy.hpp"
 #include "module_verification.hpp"
 #include "dango/source_entities.hpp"
 #include <atomic>
@@ -20,11 +21,14 @@ inline std::atomic<const char*> status{"View compatibility disabled"};
 inline std::atomic<int> shoulderValue{-1};
 inline std::atomic<int> horizontalUnits{-1},eyeHeightUnits{-1};
 inline TestLatch testLatch{};
+inline NativeLatch nativeLatch{};
+inline std::atomic<NativeReason> nativeReason{NativeReason::Unknown};
+inline std::atomic<bool> guessActionBlocked{false};
 inline std::atomic<TestReason> testReason{TestReason::Unverified};
 inline std::atomic<int> testAction{-1};
 inline CameraLatch latch{}; // Game-thread only: never modified from Studio draw.
 inline void reset() noexcept {
- latch.reset();testLatch.reset();testReason=TestReason::Unverified;testAction=-1;enteringFirst=false;
+ latch.reset();testLatch.reset();nativeLatch.reset();nativeReason=NativeReason::Unknown;guessActionBlocked=false;testReason=TestReason::Unverified;testAction=-1;enteringFirst=false;
  if(mode.exchange(Mode::Unknown,std::memory_order_acq_rel)!=Mode::Unknown)
   generation.fetch_add(1,std::memory_order_acq_rel);
  status="View mode unverified";
@@ -124,5 +128,45 @@ inline Mode detectTest(const dango::GameCameraFrame& camera,const std::optional<
  eyeHeightUnits=std::isfinite(geo.eyeHeight)?int(geo.eyeHeight):-1;
  const auto resolved=testLatch.update(action,shoulderValue.load(),geo,valid,camera.tick,camera.epoch);
  publishTest(resolved);return resolved;
+}
+inline Mode detectGuess(const dango::GameCameraFrame& camera,const std::optional<dango::Vec3>& origin,
+                        const std::optional<bool>& shoulder,int action) noexcept {
+ // Only the known action and its return window change legacy Guess.
+ if(action==1||testLatch.returnPending){
+  const auto m=detectTest(camera,origin,shoulder,action);
+  guessActionBlocked=testLatch.returnPending;
+  latch.reset();
+  if(guessActionBlocked.load())return m;
+ }
+ guessActionBlocked=false;testAction=action;testReason=TestReason::Geometry;
+ return detectAndCommit(camera,origin,shoulder);
+}
+inline void publishNative(Mode resolved) noexcept {
+ const auto previous=mode.exchange(resolved,std::memory_order_acq_rel);
+ enteringFirst=false;
+ const auto old=nativeReason.exchange(nativeLatch.reason);
+ if(previous!=resolved||old!=nativeLatch.reason){
+  generation.fetch_add(1,std::memory_order_acq_rel);
+  char line[160]{};
+  std::snprintf(line,sizeof(line),"FPB_NATIVE view=%s reason=%s action=%d",label(resolved),nativeLabel(nativeLatch.reason),testAction.load());
+  source_camera::log(line);
+ }
+}
+inline Mode detectNative(const dango::GameCameraFrame& camera,const std::optional<dango::Vec3>& origin,
+                         const std::optional<bool>& shoulder,int action,int input,int player) noexcept {
+ dango::CameraPose pose{};Observation geo{};
+ // Native requires a valid camera and verified local identity (caller), not
+ // a usable origin. Geometry/origin is required only for Hybrid fallback.
+ const bool cameraValid=camera.active&&dango::cameraPose(camera,pose);
+ const bool geoValid=cameraValid&&origin.has_value();
+ if(geoValid)geo=classify(pose,origin,std::nullopt);
+ shoulderValue=shoulder?int(*shoulder):-1;testAction=action;
+ horizontalUnits=std::isfinite(geo.horizontal)?int(geo.horizontal):-1;
+ eyeHeightUnits=std::isfinite(geo.eyeHeight)?int(geo.eyeHeight):-1;
+ // Keep Hybrid warm without publishing it or disturbing native confirmation.
+ const auto hybrid=testLatch.update(action,shoulderValue.load(),geo,geoValid,camera.tick,camera.epoch);
+ testReason=testLatch.reason;
+ const auto resolved=nativeLatch.update(action,input,player,hybrid,geo,cameraValid,camera.tick,camera.epoch);
+ publishNative(resolved);return resolved;
 }
 } // namespace visual::viewcompat

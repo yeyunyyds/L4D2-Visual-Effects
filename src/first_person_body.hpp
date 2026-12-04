@@ -10,6 +10,7 @@
 #include "first_person_native_visibility.hpp"
 #include "first_person_draw_plan.hpp"
 #include "view_compat_runtime.hpp"
+#include "fpb_native_camera.hpp"
 #include "local_player.hpp"
 #include "survivors.hpp"
 namespace visual::firstperson {
@@ -31,7 +32,7 @@ inline std::atomic<presentation::Path> frameDrawPath{presentation::Path::Native}
 inline void clear() noexcept{
  frameDrawPath=presentation::Path::Native;
  if(validatedLocal.exchange(false)){viewcompat::reset();++cosmeticGeneration;}
- worldBodyActive=false;currentHandle=0xffffffffu;currentEpoch=0;localBase=0;localTick=0;flagsOffset=-1;originOffset=-1;velocityOffset=-1;probeShoulder=-1;actionOffset=-1;
+ nativecamera::resetDecision();worldBodyActive=false;currentHandle=0xffffffffu;currentEpoch=0;localBase=0;localTick=0;flagsOffset=-1;originOffset=-1;velocityOffset=-1;probeShoulder=-1;actionOffset=-1;
 }
 // The action property is resolved from a verified local class schema. Recheck
 // the handle serial before a live read outside the post-render validation.
@@ -49,24 +50,39 @@ inline bool testIdentity() noexcept {
  source_entities::wire::Entry e{};
  return source_entities::wire::load(source_entities::reader,entries+(handle&4095u)*sizeof(e),e)&&e.entity==base&&e.serial==(handle>>12);
 }
-inline bool testActionDuringDraw() noexcept {
- return testIdentity()&&readAction(localBase.load(),actionOffset.load())==1;
-}
-// Existing outer pre-render callback, before any Studio draw. Only a
-// positively observed action may revoke the test plan here; no new hooks.
-inline void testPreRender(bool detached) noexcept {
- if(detached||!effectiveEnabled()||frameCompatibility.load()!=CompatibilityMode::Test||
-    std::atomic_load(&options)->compatibilityMode!=CompatibilityMode::Test||!testActionDuringDraw())return;
- viewcompat::testAction=1;
- const auto m=viewcompat::testLatch.forceAction(GetTickCount64(),currentEpoch.load());
- viewcompat::publishTest(m);
+// Pre-render may revoke, never grant a first-person gate. Native positive
+// evidence and known actions are tested before the original game render.
+// No game calls or patch writes occur inside a Studio draw.
+inline void compatibilityPreRender(bool detached) noexcept {
+ const auto cfg=std::atomic_load(&options);
+ const auto requested=cfg->compatibilityMode;
+ if(detached||!effectiveEnabled()||!compatibilityEnabled(requested)||
+    frameCompatibility.load()!=requested||!testIdentity())return;
+ const auto base=localBase.load(),epoch=currentEpoch.load();
+ const auto tick=std::uint64_t(GetTickCount64());
+ const int action=readAction(base,actionOffset.load());
+ if(requested==CompatibilityMode::Native){
+  const auto read=nativecamera::sample(base);
+  if(action!=1&&read.input!=1&&read.player!=1)return;
+  viewcompat::testAction=action;
+  if(action==1)viewcompat::testLatch.forceAction(tick,epoch);
+  const auto why=action==1?viewcompat::NativeReason::Action:
+      read.player==1?viewcompat::NativeReason::Player:viewcompat::NativeReason::Input;
+  viewcompat::publishNative(viewcompat::nativeLatch.external(why,tick,epoch));
+ }else{
+  if(action!=1)return;
+  viewcompat::testAction=1;
+  const auto m=viewcompat::testLatch.forceAction(tick,epoch);
+  if(requested==CompatibilityMode::Guess)viewcompat::guessActionBlocked=true;
+  viewcompat::publishTest(m);
+ }
  frameDrawPath=presentation::Path::Native;
  native::disable();
 }
 inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequested=false,bool forceWorldBody=false) noexcept {
  // Reset the first-/third-person evidence on BOTH F6 edges. The detached
  // camera's distance is not a valid hint after returning to normal view.
- if(cameraTransition.update(freeCameraRequested)){viewcompat::reset();++cosmeticGeneration;}
+ if(cameraTransition.update(freeCameraRequested)){viewcompat::reset();nativecamera::resetDecision();++cosmeticGeneration;}
  struct RestoreOnFailure {bool succeeded=false;~RestoreOnFailure(){if(!succeeded){frameDrawPath=presentation::Path::Native;native::disable();}}} gate;
  if(!effectiveEnabled()&&!forceWorldBody){
   clear();status=recoverySuspended.load()?u8"本图自动暂停：下次进图恢复":u8"关闭：原生可见性保持不变";return;
@@ -105,7 +121,7 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
  if(currentHandle.load()!=handle||currentEpoch.load()!=camera.epoch){viewcompat::reset();++cosmeticGeneration;}
  const auto cfg=std::atomic_load(&options);
  if(frameCompatibility.load()!=cfg->compatibilityMode){
-  viewcompat::reset();++cosmeticGeneration;frameCompatibility.store(cfg->compatibilityMode);
+  viewcompat::reset();nativecamera::resetDecision();++cosmeticGeneration;frameCompatibility.store(cfg->compatibilityMode);
  }
  const bool compat=compatibilityEnabled(cfg->compatibilityMode);
  // Cache offsets only across the same game-thread schema generation and class.
@@ -133,7 +149,7 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
  const auto actualShoulder=viewcompat::readShoulder();probeShoulder=actualShoulder?(*actualShoulder?1:0):-1;
  // Avoid GCC's maybe-uninitialized optional temporary on the x86 build.
  const auto bodyMode=!freeCameraRequested?freecamerabody::Mode::NormalView:
-    (compat&&cfg->compatibilityMode!=CompatibilityMode::Test&&actualShoulder.value_or(false)?
+    (compat&&!compositePolicy(cfg->compatibilityMode)&&actualShoulder.value_or(false)?
        freecamerabody::Mode::NativeThirdPerson:freecamerabody::Mode::WorldAnchored);
  if(bodyMode!=freecamerabody::Mode::NormalView){
   viewcompat::shoulderValue=compat?probeShoulder.load():-1;
@@ -154,13 +170,18 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
      std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z)&&
      std::max({std::abs(v.x),std::abs(v.y),std::abs(v.z)})<=1000000.f)origin=v;
   if(!origin && frame->tick+75>=camera.tick)origin=actor->networkOrigin;
-  const auto viewed=cfg->compatibilityMode==CompatibilityMode::Test?
-     viewcompat::detectTest(camera,origin,actualShoulder,readAction(entry.entity,cachedAction)):
-     viewcompat::detectAndCommit(camera,origin,actualShoulder);
+  const int action=readAction(entry.entity,cachedAction);
+  viewcompat::Mode viewed=viewcompat::Mode::Unknown;
+  if(cfg->compatibilityMode==CompatibilityMode::Native){
+   const auto read=nativecamera::sample(entry.entity);
+   viewed=viewcompat::detectNative(camera,origin,actualShoulder,action,read.input,read.player);
+  }else if(cfg->compatibilityMode==CompatibilityMode::Hybrid)
+   viewed=viewcompat::detectTest(camera,origin,actualShoulder,action);
+  else viewed=viewcompat::detectGuess(camera,origin,actualShoulder,action);
   viewcompat::status=viewed==viewcompat::Mode::First?"第一人称：身体显示已启用":
-      viewed==viewcompat::Mode::Third?(cfg->compatibilityMode==CompatibilityMode::Loose?
+      viewed==viewcompat::Mode::Third?(cfg->compatibilityMode==CompatibilityMode::Guess&&!viewcompat::guessActionBlocked.load()?
         "第三人称：原生门控持续放行，不修改模型":"第三人称：恢复原生绘制"):
-      (cfg->compatibilityMode==CompatibilityMode::Loose?
+      (cfg->compatibilityMode==CompatibilityMode::Guess&&!viewcompat::guessActionBlocked.load()?
         "视角状态不明确：原生门控持续放行，不修改模型":"视角状态不明确：等待确认");
  }else if(viewcompat::mode.load(std::memory_order_acquire)!=viewcompat::Mode::Unknown){
   viewcompat::reset();viewcompat::status="视角兼容已关闭";
@@ -172,7 +193,7 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
  // exposed local model draws which should remain owned by native rendering.
  // Do this only on the post-render game callback, never from a Studio draw.
  if(!visibility::allowNativeGate(bodyMode,cfg->compatibilityMode,
-       viewcompat::mode.load(std::memory_order_acquire),probeShoulder.load())){
+       viewcompat::mode.load(std::memory_order_acquire),probeShoulder.load(),viewcompat::guessActionBlocked.load())){
   worldBodyActive=false;
   if(native::disable()){
    gate.succeeded=true;

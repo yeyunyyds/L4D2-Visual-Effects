@@ -13,13 +13,15 @@ struct ModelProfile {
 inline bool validModelKey(const std::string& name){
  return !name.empty()&&name.size()<=180&&std::all_of(name.begin(),name.end(),[](unsigned char c){return c>=32 && c!=127;});
 }
-enum class CompatibilityMode { Off, Strict, Loose, Test };
+enum class CompatibilityMode { Off, Guess, Hybrid, Native };
+inline bool nativePolicy(CompatibilityMode m) noexcept {return m==CompatibilityMode::Native;}
+inline bool compositePolicy(CompatibilityMode m) noexcept {return m==CompatibilityMode::Hybrid||nativePolicy(m);}
 inline bool compatibilityEnabled(CompatibilityMode mode) noexcept {return mode!=CompatibilityMode::Off;}
 inline const char* compatibilityLabel(CompatibilityMode mode) noexcept {
- switch(mode){case CompatibilityMode::Strict:return "strict";case CompatibilityMode::Loose:return "loose";case CompatibilityMode::Test:return "test";default:return "off";}
+ switch(mode){case CompatibilityMode::Guess:return "guess";case CompatibilityMode::Hybrid:return "hybrid";case CompatibilityMode::Native:return "native";default:return "off";}
 }
 inline const char* compatibilityMenuLabel(CompatibilityMode mode) noexcept {
- switch(mode){case CompatibilityMode::Strict:return u8"第三人称视角兼容：[严格]";case CompatibilityMode::Loose:return u8"第三人称视角兼容：[宽松]";case CompatibilityMode::Test:return u8"第三人称视角兼容：[测试]";default:return u8"第三人称视角兼容：[关闭]";}
+ switch(mode){case CompatibilityMode::Guess:return u8"第三人称视角兼容：[猜测]";case CompatibilityMode::Hybrid:return u8"第三人称视角兼容：[复合]";case CompatibilityMode::Native:return u8"第三人称视角兼容：[原生]";default:return u8"第三人称视角兼容：[关闭]";}
 }
 struct Settings {
  bool enabled=false,hideHead=true,hideArms=true;
@@ -84,20 +86,14 @@ template<class Json> Settings readSettings(const Json& root){
  bool legacyCompatibility=false;
  readBool("tltpvCompatibility",legacyCompatibility);
  readBool("thirdPersonCompatibility",legacyCompatibility);
- s.compatibilityMode=legacyCompatibility?CompatibilityMode::Strict:CompatibilityMode::Off;
+ s.compatibilityMode=legacyCompatibility?CompatibilityMode::Hybrid:CompatibilityMode::Off;
  auto mode=it->find("thirdPersonCompatibilityMode");
  if(mode!=it->end()&&mode->is_string()){
   auto value=mode->template get<std::string>();
-  if(value=="strict")s.compatibilityMode=CompatibilityMode::Strict;
-  else if(value=="loose")s.compatibilityMode=CompatibilityMode::Loose;
+  if(value=="strict"||value=="test"||value=="hybrid")s.compatibilityMode=CompatibilityMode::Hybrid;
+  else if(value=="loose"||value=="guess")s.compatibilityMode=CompatibilityMode::Guess;
+  else if(value=="native")s.compatibilityMode=CompatibilityMode::Native;
   else if(value=="off")s.compatibilityMode=CompatibilityMode::Off;
-  else if(value=="test"){
-#ifdef VISUAL_FPB_ACTION_DIAGNOSTIC
-   s.compatibilityMode=CompatibilityMode::Test;
-#else
-   s.compatibilityMode=CompatibilityMode::Strict;
-#endif
-  }
  }
  readBool("hideHead",s.hideHead);readBool("hideArms",s.hideArms);
  readBool("autoRecovery",s.autoRecovery);readBool("dynamicAnchor",s.dynamicAnchor);readBool("followCameraYaw",s.followCameraYaw);
@@ -142,12 +138,9 @@ inline bool adjust(Settings& s,std::uintptr_t id){
  case 882:s.step=s.step==.5f?1.f:s.step==1.f?5.f:.5f;break;
  case 883:s.forward=s.right=s.up=0;break;
  case 884:s.hideHead=!s.hideHead;break;case 885:s.hideArms=!s.hideArms;break;
- case 886:s.compatibilityMode=s.compatibilityMode==CompatibilityMode::Off?CompatibilityMode::Strict:
-     s.compatibilityMode==CompatibilityMode::Strict?CompatibilityMode::Loose:
-#ifdef VISUAL_FPB_ACTION_DIAGNOSTIC
-     s.compatibilityMode==CompatibilityMode::Loose?CompatibilityMode::Test:
-#endif
-     CompatibilityMode::Off;break;
+ case 886:s.compatibilityMode=s.compatibilityMode==CompatibilityMode::Off?CompatibilityMode::Guess:
+     s.compatibilityMode==CompatibilityMode::Guess?CompatibilityMode::Hybrid:
+     s.compatibilityMode==CompatibilityMode::Hybrid?CompatibilityMode::Native:CompatibilityMode::Off;break;
  case 887:s.dynamicAnchor=!s.dynamicAnchor;break;
  case 888:s.followCameraYaw=!s.followCameraYaw;break;
  case 889:s.fallbackEyeHeight+=1;break;case 890:s.fallbackEyeHeight-=1;break;
