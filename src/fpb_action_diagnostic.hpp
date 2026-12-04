@@ -3,6 +3,7 @@
 // alter the rendering policy or execute unresolved game getters.
 #include "first_person_body_effects.hpp"
 #include "first_person_native_probe_policy.hpp"
+#include "fpb_native_camera.hpp"
 #include "plugin_lifetime.hpp"
 #include <array>
 #include <mutex>
@@ -88,11 +89,6 @@ inline bool forceField(std::uint32_t root,std::uint32_t image) {
  }
  return false;
 }
-inline bool inputCode(std::uint32_t image) {
- constexpr unsigned char expected[]={0x55,0x8b,0xec,0x56,0x8b,0xf1,0xe8,0x45,0xe6,0x14,0x00,0x84,0xc0,0x74,0x07,0x33,0xc0,0x5e,0x5d,0xc2,0x04,0x00,0x8b,0x45,0x08,0x83,0xf8,0xff,0x75,0x11,0x50,0x8b,0xce,0xe8,0xfa,0x33,0x00,0x00,0x0f,0xb6,0x40,0x7d,0x5e,0x5d,0xc2,0x04,0x00,0x69,0xc0,0xcc,0x00,0x00,0x00,0x0f,0xb6,0x84,0x30,0xb1,0x00,0x00,0x00,0x5e,0x5d,0xc2,0x04,0x00};
- unsigned char actual[sizeof(expected)]{};
- return source_entities::reader.read(image+0x12e0c0,actual,sizeof(actual))&&!std::memcmp(actual,expected,sizeof(expected));
-}
 inline bool clockCode(std::uint32_t image) {
  unsigned char actual[20]{};
  constexpr unsigned char suffix[]={0xf3,0x0f,0x10,0x86,0xfc,0x25,0x00,0x00,0x0f,0x2f,0x41,0x0c,0x76,0x4d};
@@ -105,26 +101,6 @@ inline bool clockCode(std::uint32_t image) {
 // It returns true when its smoothed external distance is nonzero OR the
 // view entity handle resolves. Verify the code, relocated operands, and
 // vtable binding, then reproduce the read-only predicate without a call.
-inline bool playerCameraCode(std::uint32_t image,std::uint32_t entity) {
- auto& r=source_entities::reader;using source_entities::wire::load;
- constexpr unsigned char prefix[]={0xf3,0x0f,0x10,0x81,0x30,0x26,0x00,0x00,0x0f,0x2e,0x05};
- constexpr unsigned char middle[]={0x9f,0xf6,0xc4,0x44,0x7a,0x33,0x8b,0x81,0x2c,0x14,0x00,0x00,0x83,0xf8,0xff,0x74,0x25,0x8b,0x15};
- constexpr unsigned char suffix[]={0x8b,0xc8,0x81,0xe1,0xff,0x0f,0x00,0x00,0x03,0xc9,0x8d,0x4c,0xca,0x04,0x85,0xc9,0x74,0x0d,0xc1,0xe8,0x0c,0x39,0x41,0x04,0x75,0x05,0x83,0x39,0x00,0x75,0x03,0x33,0xc0,0xc3,0xb8,0x01,0x00,0x00,0x00,0xc3};
- unsigned char bytes[78]{};
- std::uint32_t zeroAddr=0,listAddr=0,vt=0,method=0;
- float zero=1;
- if(!load(r,entity,vt)||vt!=image+branch::PrimaryTableRva||
-    !load(r,vt+0x3ec,method)||method!=image+0x25cc70||
-    !r.read(method,bytes,sizeof(bytes)))return false;
- std::memcpy(&zeroAddr,bytes+11,4);std::memcpy(&listAddr,bytes+34,4);
- if(std::memcmp(bytes,prefix,sizeof(prefix))||std::memcmp(bytes+15,middle,sizeof(middle))||
-    std::memcmp(bytes+38,suffix,sizeof(suffix))||
-    zeroAddr!=image+0x52f328||listAddr!=image+0x6c50a8||!load(r,zeroAddr,zero)||zero!=0.f)return false;
- // The other virtual function computes, smooths and applies camera displacement.
- constexpr unsigned char displacement[]={0xf3,0x0f,0x10,0x86,0x48,0x26,0x00,0x00,0xf3,0x0f,0x10,0x8e,0x4c,0x26,0x00,0x00,0xf3,0x0f,0x10,0x96,0x50,0x26,0x00,0x00,0xf3,0x0f,0x58,0x07,0xf3,0x0f,0x58,0x4f,0x04,0xf3,0x0f,0x58,0x57,0x08};
- return load(r,vt+0x5b0,method)&&method==image+0x256840&&
-    r.read(image+0x256d0a,bytes,sizeof(displacement))&&!std::memcmp(bytes,displacement,sizeof(displacement));
-}
 // Both engine matrix getters forward to CRender; its stack depth selects
 // the inline main matrices or the matrices of the innermost pushed view.
 // This depth is a nested-view hint, not a render pass enum.
@@ -189,8 +165,8 @@ inline void refresh(const dango::GameCameraFrame& f){
  auto module=source_camera::clientModule;
  bool verified=module&&GetModuleHandleW(L"client.dll")==module&&visual::verifiedModuleFile(module,"4d01ed9fb856d57ce549b8587c386f361083ee581b001295fac0eff4c835d52d");
  if(verified){
-  next->inputSignature=inputCode(image);
-  next->playerCameraSignature=playerCameraCode(image,next->base);
+  next->inputSignature=nativecamera::inputCode(image);
+  next->playerCameraSignature=nativecamera::playerCameraCode(image,next->base);
   dump(image,0x25cc70,78,"player-external-camera-predicate");
   dump(image,0x2567f0,36,"player-camera-input-dispatch");
   dump(image,0x2569c8,128,"player-camera-distance-smoothing");
@@ -244,7 +220,9 @@ inline float asFloat(std::uint32_t value,bool ok){
  float f=0;std::memcpy(&f,&value,4);return ok&&std::isfinite(f)?f:std::numeric_limits<float>::quiet_NaN();
 }
 struct CameraCandidates {
- int input0=-1,input1=-1,forceActive=-1,playerExternal=-1,viewEntityLive=-1,ledge=-1,incap=-1;
+ unsigned inputChecks=0;std::uint32_t inputObject=0,inputVtable=0,inputCol=0,inputQuery=0;
+ const char* inputReason="profile";
+ int inputResult=-1,input0=-1,input1=-1,forceActive=-1,playerExternal=-1,viewEntityLive=-1,ledge=-1,incap=-1;
  std::uint32_t viewEntity=0xffffffffu,tongueOwner=0xffffffffu,pummelAttacker=0xffffffffu,carryAttacker=0xffffffffu,pounceAttacker=0xffffffffu,jockeyAttacker=0xffffffffu;
  float distance=std::numeric_limits<float>::quiet_NaN();
  std::array<float,3> playerOffset,eyeOffset;
@@ -257,52 +235,21 @@ inline CameraCandidates cameraCandidates(const Schema& s,float force) noexcept {
  if(!s.image||GetModuleHandleW(L"client.dll")!=source_camera::clientModule||
     std::uint32_t(std::uintptr_t(source_camera::clientModule))!=s.image)return out;
  if(s.inputSignature){
-  // Both splitscreen slots are logged. The original query also checks a
-  // game-mode guard and uses the active split slot; do not claim this is
-  // its full return value or execute the unknown engine TLS accessor.
-  std::uint32_t object=0,vt=0,col=0,query=0,offset=0,third=0,first=0;
-  if(load(r,s.image+0x6e2f04,object)&&object==s.image+0x7b23d0&&
-     load(r,object,vt)&&vt==s.image+0x5a3b7c&&
-     load(r,vt-4,col)&&col==s.image+0x69b3d0&&
-     load(r,vt+0x78,query)&&query==s.image+0x12e0c0&&
-     load(r,vt+0x7c,offset)&&offset==s.image+0x12e110&&
-     load(r,vt+0x80,third)&&third==s.image+0x12de30&&
-     load(r,vt+0x84,first)&&first==s.image+0x12dea0){
-   for(unsigned slot=0;slot<2;++slot){
-    const auto base=object+slot*0xcc;
-    std::uint8_t value=0;
-    if(load(r,base+0xb1,value)&&value<=1)(slot?out.input1:out.input0)=int(value);
-    for(unsigned axis=0;axis<3;++axis){
-     float v=0;
-     if(load(r,base+0xb4+axis*4,v)&&std::isfinite(v)&&std::abs(v)<100000.f)
-      out.offsets[slot*3+axis]=v;
-    }
-   }
-  }
+  auto input=nativecamera::readInput({s.image,s.inputSignature,s.playerCameraSignature},false);
+  out.input0=input.slot0;out.input1=input.slot1;out.offsets=input.offsets;
+  out.inputChecks=input.checks;out.inputObject=input.object;out.inputVtable=input.vt;
+  out.inputCol=input.col;out.inputQuery=input.query;out.inputReason=input.reason;out.inputResult=input.result;
  }
  if(s.playerCameraSignature){
   std::uint32_t vt=0,query=0;
+  const auto player=nativecamera::readPlayer({s.image,s.inputSignature,s.playerCameraSignature},s.base);
+  out.distance=player.distance;out.viewEntity=player.viewEntity;out.viewEntityLive=player.viewEntityLive;out.playerExternal=player.external;
   if(load(r,s.base,vt)&&vt==s.image+branch::PrimaryTableRva&&
      load(r,vt+0x3ec,query)&&query==s.image+0x25cc70){
    auto word=[&](unsigned off,std::uint32_t& v){return load(r,s.base+off,v);};
    auto flt=[&](unsigned off,float& v){float n=0;if(load(r,s.base+off,n)&&std::isfinite(n)&&std::abs(n)<100000.f)v=n;};
    auto byte=[&](unsigned off,int& v){std::uint8_t n=0;if(load(r,s.base+off,n)&&n<=1)v=int(n);};
-   flt(0x2630,out.distance);
    for(unsigned i=0;i<3;++i){flt(0x2648+i*4,out.playerOffset[i]);flt(0xf4+i*4,out.eyeOffset[i]);}
-   if(word(0x142c,out.viewEntity)){
-    if(out.viewEntity==0xffffffffu)out.viewEntityLive=0;
-    else{
-     std::uint32_t list=0;source_entities::wire::Entry entry{};
-     if(load(r,s.image+0x6c50a8,list)&&list&&
-        std::uint64_t(list)+4+(out.viewEntity&4095u)*16+16<=0x100000000ull&&
-        load(r,list+4+(out.viewEntity&4095u)*16,entry))
-      out.viewEntityLive=int(entry.entity&&entry.serial==(out.viewEntity>>12));
-    }
-   }
-   // For finite values the verified branch's test/jp means nonzero.
-   // A nonzero value is sufficient, even with no resolvable view entity.
-   if(std::isfinite(out.distance))
-    out.playerExternal=out.distance!=0.f?1:out.viewEntityLive;
    byte(0x25ec,out.ledge);byte(0x1ea9,out.incap);
    word(0x1f6c,out.tongueOwner);word(0x2720,out.pummelAttacker);
    word(0x2714,out.carryAttacker);word(0x272c,out.pounceAttacker);word(0x274c,out.jockeyAttacker);
@@ -356,8 +303,8 @@ inline void sample(const Schema& s,const char* stage,const dango::GameCameraFram
  auto cfg=std::atomic_load(&options);
  Row row{};
  std::snprintf(row.text,sizeof(row.text),
- "FPB_ACTION stage=%s frame=%llu tick=%llu epoch=%u handle=%u compat=%s plan=%d committed=%s native=%d jz=%d flags=0x%x modified=%d cam=%d shoulder=%d geo=%s xy=%.2f z=%.2f eye=%.2f/%.2f/%.2f valid=0x%x actionRaw=0x%x action=%d owner=0x%x target=0x%x forceView=%.5f progressStart=%.5f progressDurationRaw=0x%x simTime=%.5f tickBaseRaw=0x%x observerRaw=0x%x observerTarget=0x%x drawPlayerRaw=0x%x thirdRaw=0x%x gateRaw=%d checkedPredicate=%d originalWouldDraw=%d candA=%d candB=%d candBSource=force-vs-sim-unverified candC=%d geoIndependent=%s testReason=%s testAction=%d inputSlot0=%d inputSlot1=%d inputOffset0=%.3f/%.3f/%.3f inputOffset1=%.3f/%.3f/%.3f forceClock=%.5f forceVsClock=%d playerExternal=%d nativeDistance=%.5f nativeOffset=%.3f/%.3f/%.3f viewEntity=0x%x viewEntityLive=%d eyeOffset=%.3f/%.3f/%.3f ledge=%d incap=%d tongueOwner=0x%x pummelAttacker=0x%x carryAttacker=0x%x pounceAttacker=0x%x jockeyAttacker=0x%x renderViewDepth=%d",
- stage,static_cast<unsigned long long>(source_camera::renderBegins.load()),static_cast<unsigned long long>(GetTickCount64()),unsigned(s.epoch),unsigned(s.handle),compatibilityLabel(cfg->compatibilityMode),int(frameDrawPath.load()),viewcompat::label(viewcompat::mode.load()),int(native::active.load()),jz,unsigned(flags),modified,int(camera),shoulder?int(*shoulder):-1,viewcompat::label(geo.evidence),double(geo.horizontal),double(geo.eyeHeight),double(pose.eye.x),double(pose.eye.y),double(pose.eye.z),valid,unsigned(v[0]),action,unsigned(v[2]),unsigned(v[1]),double(asFloat(v[3],ok[3]&&s.types[3]==1)),double(asFloat(v[4],ok[4]&&s.types[4]==1)),unsigned(v[5]),double(asFloat(v[6],ok[6])),unsigned(v[7]),unsigned(v[8]),unsigned(v[9]),unsigned(v[10]),unsigned(v[11]),rawGate,predicate,originalWouldDraw,candidateA,candidateB,candidateC,viewcompat::label(independent.evidence),viewcompat::testLabel(viewcompat::testReason.load()),viewcompat::testAction.load(),candidates.input0,candidates.input1,double(candidates.offsets[0]),double(candidates.offsets[1]),double(candidates.offsets[2]),double(candidates.offsets[3]),double(candidates.offsets[4]),double(candidates.offsets[5]),double(candidates.clock),candidates.forceActive,candidates.playerExternal,double(candidates.distance),double(candidates.playerOffset[0]),double(candidates.playerOffset[1]),double(candidates.playerOffset[2]),unsigned(candidates.viewEntity),candidates.viewEntityLive,double(candidates.eyeOffset[0]),double(candidates.eyeOffset[1]),double(candidates.eyeOffset[2]),candidates.ledge,candidates.incap,unsigned(candidates.tongueOwner),unsigned(candidates.pummelAttacker),unsigned(candidates.carryAttacker),unsigned(candidates.pounceAttacker),unsigned(candidates.jockeyAttacker),engineStackDepth(s));
+ "FPB_ACTION stage=%s frame=%llu tick=%llu epoch=%u handle=%u compat=%s plan=%d committed=%s native=%d jz=%d flags=0x%x modified=%d cam=%d shoulder=%d geo=%s xy=%.2f z=%.2f eye=%.2f/%.2f/%.2f valid=0x%x actionRaw=0x%x action=%d owner=0x%x target=0x%x forceView=%.5f progressStart=%.5f progressDurationRaw=0x%x simTime=%.5f tickBaseRaw=0x%x observerRaw=0x%x observerTarget=0x%x drawPlayerRaw=0x%x thirdRaw=0x%x gateRaw=%d checkedPredicate=%d originalWouldDraw=%d candA=%d candB=%d candBSource=force-vs-sim-unverified candC=%d geoIndependent=%s testReason=%s testAction=%d inputSlot0=%d inputSlot1=%d inputOffset0=%.3f/%.3f/%.3f inputOffset1=%.3f/%.3f/%.3f forceClock=%.5f forceVsClock=%d playerExternal=%d nativeDistance=%.5f nativeOffset=%.3f/%.3f/%.3f viewEntity=0x%x viewEntityLive=%d eyeOffset=%.3f/%.3f/%.3f ledge=%d incap=%d tongueOwner=0x%x pummelAttacker=0x%x carryAttacker=0x%x pounceAttacker=0x%x jockeyAttacker=0x%x renderViewDepth=%d inputRead=%d inputChecks=0x%x inputReason=%s inputObject=0x%x inputVtable=0x%x inputCol=0x%x inputQuery=0x%x decisionInput=%d decisionPlayer=%d decisionInputReason=%s",
+ stage,static_cast<unsigned long long>(source_camera::renderBegins.load()),static_cast<unsigned long long>(GetTickCount64()),unsigned(s.epoch),unsigned(s.handle),compatibilityLabel(cfg->compatibilityMode),int(frameDrawPath.load()),viewcompat::label(viewcompat::mode.load()),int(native::active.load()),jz,unsigned(flags),modified,int(camera),shoulder?int(*shoulder):-1,viewcompat::label(geo.evidence),double(geo.horizontal),double(geo.eyeHeight),double(pose.eye.x),double(pose.eye.y),double(pose.eye.z),valid,unsigned(v[0]),action,unsigned(v[2]),unsigned(v[1]),double(asFloat(v[3],ok[3]&&s.types[3]==1)),double(asFloat(v[4],ok[4]&&s.types[4]==1)),unsigned(v[5]),double(asFloat(v[6],ok[6])),unsigned(v[7]),unsigned(v[8]),unsigned(v[9]),unsigned(v[10]),unsigned(v[11]),rawGate,predicate,originalWouldDraw,candidateA,candidateB,candidateC,viewcompat::label(independent.evidence),viewcompat::testLabel(viewcompat::testReason.load()),viewcompat::testAction.load(),candidates.input0,candidates.input1,double(candidates.offsets[0]),double(candidates.offsets[1]),double(candidates.offsets[2]),double(candidates.offsets[3]),double(candidates.offsets[4]),double(candidates.offsets[5]),double(candidates.clock),candidates.forceActive,candidates.playerExternal,double(candidates.distance),double(candidates.playerOffset[0]),double(candidates.playerOffset[1]),double(candidates.playerOffset[2]),unsigned(candidates.viewEntity),candidates.viewEntityLive,double(candidates.eyeOffset[0]),double(candidates.eyeOffset[1]),double(candidates.eyeOffset[2]),candidates.ledge,candidates.incap,unsigned(candidates.tongueOwner),unsigned(candidates.pummelAttacker),unsigned(candidates.carryAttacker),unsigned(candidates.pounceAttacker),unsigned(candidates.jockeyAttacker),engineStackDepth(s),candidates.inputResult,candidates.inputChecks,candidates.inputReason,unsigned(candidates.inputObject),unsigned(candidates.inputVtable),unsigned(candidates.inputCol),unsigned(candidates.inputQuery),nativecamera::decisionInput.load(),nativecamera::decisionPlayer.load(),nativecamera::decisionInputReason.load());
  enqueue(row);
 }
 inline void pre() noexcept {try{
