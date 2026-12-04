@@ -1,6 +1,6 @@
 #pragma once
-// Passive, diagnostic-build-only observation. No new game hooks or writes.
-// Never execute an unresolved game getter or use candidate values for rendering.
+// Passive, diagnostic-build-only observation. Native camera candidates never
+// alter the rendering policy or execute unresolved game getters.
 #include "first_person_body_effects.hpp"
 #include "first_person_native_probe_policy.hpp"
 #include "plugin_lifetime.hpp"
@@ -17,11 +17,11 @@ inline constexpr const char* names[fieldCount]={
 struct Schema {
  std::uint32_t epoch=0,handle=0xffffffffu,base=0,image=0;
  std::uint64_t generation=0;
- bool nativeSignature=false;
+ bool nativeSignature=false,inputSignature=false,forceSignature=false;
  std::array<int,fieldCount> offsets{},types{};
 };
 inline std::shared_ptr<const Schema> schema;
-struct Row {char text[1152]{};};
+struct Row {char text[2048]{};};
 inline std::array<Row,4096> queue;
 inline std::mutex queueMutex;
 inline unsigned used=0;
@@ -57,6 +57,49 @@ inline bool identity(const Schema& s){
  source_entities::wire::Entry e{};
  return source_entities::wire::load(source_entities::reader,entries+(s.handle&4095u)*sizeof(e),e)&&e.entity==s.base&&e.serial==(s.handle>>12);
 }
+// Static reverse engineering of the SHA-matched uploaded client.dll:
+// terrorlocaldata is a zero-offset embedded table with a direct-pointer
+// table proxy. The float receive proxy writes directly to its destination.
+inline bool forceField(std::uint32_t root,std::uint32_t image) {
+ auto& r=source_entities::reader;using source_entities::wire::load;
+ source_entities::wire::Table t{};
+ if(!load(r,root,t)||t.count<0||t.count>2048)return false;
+ constexpr unsigned char direct[]={0x55,0x8b,0xec,0x8b,0x45,0x10,0x8b,0x4d,0x0c,0x89,0x01,0x5d,0xc3};
+ constexpr unsigned char floatProxy[]={0x55,0x8b,0xec,0x8b,0x45,0x08,0xd9,0x40,0x04,0x8b,0x4d,0x10,0xd9,0x19,0x5d,0xc3};
+ unsigned char actual[sizeof(floatProxy)]{};
+ if(!r.read(image+0xe9590,actual,sizeof(direct))||std::memcmp(actual,direct,sizeof(direct))||
+    !r.read(image+0xe94c0,actual,sizeof(floatProxy))||std::memcmp(actual,floatProxy,sizeof(floatProxy)))return false;
+ for(int i=0;i<t.count;++i){
+  source_entities::wire::Prop p{};
+  if(!load(r,t.props+unsigned(i)*sizeof(p),p))return false;
+  if(source_entities::wire::text(r,p.name)!="terrorlocaldata")continue;
+  if(p.type!=6||p.offset!=0||p.tableProxy!=image+0xe9590||!p.table)return false;
+  source_entities::wire::Table child{};
+  if(!load(r,p.table,child)||child.count<0||child.count>128||
+     source_entities::wire::text(r,child.name)!="DT_TerrorLocalPlayerExclusive")return false;
+  for(int j=0;j<child.count;++j){
+   source_entities::wire::Prop cp{};
+   if(!load(r,child.props+unsigned(j)*sizeof(cp),cp))return false;
+   if(source_entities::wire::text(r,cp.name)=="m_TimeForceExternalView")
+    return cp.type==1&&cp.offset==0x25fc&&cp.proxy==image+0xe94c0;
+  }
+  return false;
+ }
+ return false;
+}
+inline bool inputCode(std::uint32_t image) {
+ constexpr unsigned char expected[]={0x55,0x8b,0xec,0x56,0x8b,0xf1,0xe8,0x45,0xe6,0x14,0x00,0x84,0xc0,0x74,0x07,0x33,0xc0,0x5e,0x5d,0xc2,0x04,0x00,0x8b,0x45,0x08,0x83,0xf8,0xff,0x75,0x11,0x50,0x8b,0xce,0xe8,0xfa,0x33,0x00,0x00,0x0f,0xb6,0x40,0x7d,0x5e,0x5d,0xc2,0x04,0x00,0x69,0xc0,0xcc,0x00,0x00,0x00,0x0f,0xb6,0x84,0x30,0xb1,0x00,0x00,0x00,0x5e,0x5d,0xc2,0x04,0x00};
+ unsigned char actual[sizeof(expected)]{};
+ return source_entities::reader.read(image+0x12e0c0,actual,sizeof(actual))&&!std::memcmp(actual,expected,sizeof(expected));
+}
+inline bool clockCode(std::uint32_t image) {
+ unsigned char actual[20]{};
+ constexpr unsigned char suffix[]={0xf3,0x0f,0x10,0x86,0xfc,0x25,0x00,0x00,0x0f,0x2f,0x41,0x0c,0x76,0x4d};
+ std::uint32_t operand=0;
+ if(!source_entities::reader.read(image+0x26b784,actual,sizeof(actual)))return false;
+ std::memcpy(&operand,actual+2,4);
+ return actual[0]==0x8b&&actual[1]==0x0d&&operand==image+0x6c49a8&&!std::memcmp(actual+6,suffix,sizeof(suffix));
+}
 inline void refresh(const dango::GameCameraFrame& f){
  auto prior=std::atomic_load(&schema);
  if(!f.active||!validatedLocal.load()||!localBase.load()){if(prior)std::atomic_store(&schema,std::shared_ptr<const Schema>{});return;}
@@ -67,11 +110,12 @@ inline void refresh(const dango::GameCameraFrame& f){
  if(!identity(*next))return;
  auto local=std::atomic_load(&source_entities::localSnapshot);int id=-1;
  for(const auto& r:local->records)if(r.handle==next->handle){id=r.classId;break;}
- bool found=false;
+ bool found=false;std::uint32_t rootTable=0;
  for(const auto& c:source_entities::classes)if(c.second.name=="CTerrorPlayer"&&c.second.id==id&&c.second.schema){
   found=true;
   source_entities::wire::ClientClass cls{};
   if(source_entities::wire::load(source_entities::reader,c.first,cls)&&cls.table){
+   rootTable=cls.table;
    for(const auto& hint:source_entities::wire::combatSchemaHints(source_entities::reader,cls.table))
     source_camera::log("FPB_ACTION_SCHEMA_HINT "+hint);
   }
@@ -82,6 +126,18 @@ inline void refresh(const dango::GameCameraFrame& f){
  auto module=source_camera::clientModule;
  bool verified=module&&GetModuleHandleW(L"client.dll")==module&&visual::verifiedModuleFile(module,"4d01ed9fb856d57ce549b8587c386f361083ee581b001295fac0eff4c835d52d");
  if(verified){
+  next->inputSignature=inputCode(image);
+  next->forceSignature=forceField(rootTable,image)&&clockCode(image);
+  if(next->forceSignature){next->offsets[3]=0x25fc;next->types[3]=1;}
+  dump(image,0x12e0c0,66,"input-thirdperson-query");
+  dump(image,0x12de30,97,"input-to-thirdperson");
+  dump(image,0x12dea0,19,"input-to-firstperson");
+  dump(image,0x1314e0,45,"input-split-slot");
+  dump(image,0xc3f29,48,"override-view-input-query");
+  dump(image,0x26b784,20,"force-view-clock-compare");
+  dump(image,0x251a75,22,"force-view-recv-registration");
+  dump(image,0x25ac21,29,"force-view-table-registration");
+  dump(image,0x27c710,81,"input-thirdperson-query-guard");
   std::array<std::uint8_t,sizeof(branch::GateBytes)> gate{};
   std::array<std::uint8_t,sizeof(nativeprobe::CheckedGetter)> getter{};
   std::array<std::uint8_t,sizeof(nativeprobe::GateCallerPrefix)> caller{};
@@ -102,6 +158,7 @@ inline void refresh(const dango::GameCameraFrame& f){
    dump(image,method-image,192,"checked-getter-predicate");
  }
  std::string desc="FPB_ACTION_SCHEMA nativeSignature="+std::to_string(next->nativeSignature)+" epoch="+std::to_string(next->epoch)+" handle="+std::to_string(next->handle);
+ desc+=" inputSignature="+std::to_string(next->inputSignature)+" forceSignature="+std::to_string(next->forceSignature);
  for(unsigned i=0;i<fieldCount;++i)desc+=" "+std::string(names[i])+"="+std::to_string(next->offsets[i])+"/"+std::to_string(next->types[i]);
  source_camera::log(desc);
  std::atomic_store(&schema,std::shared_ptr<const Schema>(next));
@@ -115,6 +172,50 @@ inline std::uint32_t raw(const Schema& s,unsigned i,bool& ok){
 inline float asFloat(std::uint32_t value,bool ok){
  float f=0;std::memcpy(&f,&value,4);return ok&&std::isfinite(f)?f:std::numeric_limits<float>::quiet_NaN();
 }
+struct CameraCandidates {
+ int input0=-1,input1=-1,forceActive=-1;
+ float clock=std::numeric_limits<float>::quiet_NaN();
+ std::array<float,6> offsets;
+ CameraCandidates(){offsets.fill(std::numeric_limits<float>::quiet_NaN());}
+};
+inline CameraCandidates cameraCandidates(const Schema& s,float force) noexcept {
+ CameraCandidates out;auto& r=source_entities::reader;using source_entities::wire::load;
+ if(!s.image||GetModuleHandleW(L"client.dll")!=source_camera::clientModule||
+    std::uint32_t(std::uintptr_t(source_camera::clientModule))!=s.image)return out;
+ if(s.inputSignature){
+  // Both splitscreen slots are logged. The original query also checks a
+  // game-mode guard and uses the active split slot; do not claim this is
+  // its full return value or execute the unknown engine TLS accessor.
+  std::uint32_t object=0,vt=0,col=0,query=0,offset=0,third=0,first=0;
+  if(load(r,s.image+0x6e2f04,object)&&object==s.image+0x7b23d0&&
+     load(r,object,vt)&&vt==s.image+0x5a3b7c&&
+     load(r,vt-4,col)&&col==s.image+0x69b3d0&&
+     load(r,vt+0x78,query)&&query==s.image+0x12e0c0&&
+     load(r,vt+0x7c,offset)&&offset==s.image+0x12e110&&
+     load(r,vt+0x80,third)&&third==s.image+0x12de30&&
+     load(r,vt+0x84,first)&&first==s.image+0x12dea0){
+   for(unsigned slot=0;slot<2;++slot){
+    const auto base=object+slot*0xcc;
+    std::uint8_t value=0;
+    if(load(r,base+0xb1,value)&&value<=1)(slot?out.input1:out.input0)=int(value);
+    for(unsigned axis=0;axis<3;++axis){
+     float v=0;
+     if(load(r,base+0xb4+axis*4,v)&&std::isfinite(v)&&std::abs(v)<100000.f)
+      out.offsets[slot*3+axis]=v;
+    }
+   }
+  }
+ }
+ if(s.forceSignature){
+  std::uint32_t globals=0;float clock=0;
+  if(load(r,s.image+0x6c49a8,globals)&&globals&&std::uint64_t(globals)+16<=0x100000000ull&&
+     load(r,globals+0xc,clock)&&std::isfinite(clock)&&std::abs(clock)<10000000.f){
+   out.clock=clock;
+   if(std::isfinite(force)&&std::abs(force)<10000000.f)out.forceActive=int(force>clock);
+  }
+ }
+ return out;
+}
 inline void sample(const Schema& s,const char* stage,const dango::GameCameraFrame* frame,int flags,int modified) noexcept {
  if(!identity(s))return;
  std::array<std::uint32_t,fieldCount> v{};std::array<bool,fieldCount> ok{};unsigned valid=0;
@@ -124,9 +225,9 @@ inline void sample(const Schema& s,const char* stage,const dango::GameCameraFram
   dango::Vec3 o{};if(source_entities::wire::load(source_entities::reader,s.base+unsigned(s.offsets[12]),o)&&dynamic::valid(o))origin=o;
  }
  auto shoulder=viewcompat::readShoulder();
- viewcompat::Observation geo{};dango::CameraPose pose{};
+ viewcompat::Observation geo{},independent{};dango::CameraPose pose{};
  bool camera=frame&&frame->active&&dango::cameraPose(*frame,pose);
- if(camera)geo=viewcompat::classify(pose,origin,shoulder);
+ if(camera){geo=viewcompat::classify(pose,origin,shoulder);independent=viewcompat::classify(pose,origin,std::nullopt);}
  int rawGate=-1,predicate=-1,originalWouldDraw=-1,jz=-1;
  if(s.nativeSignature&&GetModuleHandleW(L"client.dll")==source_camera::clientModule){
   auto& r=source_entities::reader;std::uint32_t primary=0,method=0,address=0;
@@ -149,11 +250,12 @@ inline void sample(const Schema& s,const char* stage,const dango::GameCameraFram
  const float force=asFloat(v[3],ok[3]&&s.types[3]==1),sim=asFloat(v[6],ok[6]);
  const int candidateB=std::isfinite(force)&&std::isfinite(sim)&&sim>0.f&&sim<10000000.f&&force>=0.f&&force<10000000.f?int(force>sim):-1;
  const int candidateC=originalWouldDraw;
+ const auto candidates=cameraCandidates(s,force);
  auto cfg=std::atomic_load(&options);
  Row row{};
  std::snprintf(row.text,sizeof(row.text),
- "FPB_ACTION stage=%s frame=%llu tick=%llu epoch=%u handle=%u compat=%s plan=%d committed=%s native=%d jz=%d flags=0x%x modified=%d cam=%d shoulder=%d geo=%s xy=%.2f z=%.2f eye=%.2f/%.2f/%.2f valid=0x%x actionRaw=0x%x action=%d owner=0x%x target=0x%x forceView=%.5f progressStart=%.5f progressDurationRaw=0x%x simTime=%.5f tickBaseRaw=0x%x observerRaw=0x%x observerTarget=0x%x drawPlayerRaw=0x%x thirdRaw=0x%x gateRaw=%d checkedPredicate=%d originalWouldDraw=%d candA=%d candB=%d candBSource=force-vs-sim-unverified candC=%d",
- stage,static_cast<unsigned long long>(source_camera::renderBegins.load()),static_cast<unsigned long long>(GetTickCount64()),unsigned(s.epoch),unsigned(s.handle),compatibilityLabel(cfg->compatibilityMode),int(frameDrawPath.load()),viewcompat::label(viewcompat::mode.load()),int(native::active.load()),jz,unsigned(flags),modified,int(camera),shoulder?int(*shoulder):-1,viewcompat::label(geo.evidence),double(geo.horizontal),double(geo.eyeHeight),double(pose.eye.x),double(pose.eye.y),double(pose.eye.z),valid,unsigned(v[0]),action,unsigned(v[2]),unsigned(v[1]),double(asFloat(v[3],ok[3]&&s.types[3]==1)),double(asFloat(v[4],ok[4]&&s.types[4]==1)),unsigned(v[5]),double(asFloat(v[6],ok[6])),unsigned(v[7]),unsigned(v[8]),unsigned(v[9]),unsigned(v[10]),unsigned(v[11]),rawGate,predicate,originalWouldDraw,candidateA,candidateB,candidateC);
+ "FPB_ACTION stage=%s frame=%llu tick=%llu epoch=%u handle=%u compat=%s plan=%d committed=%s native=%d jz=%d flags=0x%x modified=%d cam=%d shoulder=%d geo=%s xy=%.2f z=%.2f eye=%.2f/%.2f/%.2f valid=0x%x actionRaw=0x%x action=%d owner=0x%x target=0x%x forceView=%.5f progressStart=%.5f progressDurationRaw=0x%x simTime=%.5f tickBaseRaw=0x%x observerRaw=0x%x observerTarget=0x%x drawPlayerRaw=0x%x thirdRaw=0x%x gateRaw=%d checkedPredicate=%d originalWouldDraw=%d candA=%d candB=%d candBSource=force-vs-sim-unverified candC=%d geoIndependent=%s testReason=%s testAction=%d inputSlot0=%d inputSlot1=%d inputOffset0=%.3f/%.3f/%.3f inputOffset1=%.3f/%.3f/%.3f forceClock=%.5f forceVsClock=%d",
+ stage,static_cast<unsigned long long>(source_camera::renderBegins.load()),static_cast<unsigned long long>(GetTickCount64()),unsigned(s.epoch),unsigned(s.handle),compatibilityLabel(cfg->compatibilityMode),int(frameDrawPath.load()),viewcompat::label(viewcompat::mode.load()),int(native::active.load()),jz,unsigned(flags),modified,int(camera),shoulder?int(*shoulder):-1,viewcompat::label(geo.evidence),double(geo.horizontal),double(geo.eyeHeight),double(pose.eye.x),double(pose.eye.y),double(pose.eye.z),valid,unsigned(v[0]),action,unsigned(v[2]),unsigned(v[1]),double(asFloat(v[3],ok[3]&&s.types[3]==1)),double(asFloat(v[4],ok[4]&&s.types[4]==1)),unsigned(v[5]),double(asFloat(v[6],ok[6])),unsigned(v[7]),unsigned(v[8]),unsigned(v[9]),unsigned(v[10]),unsigned(v[11]),rawGate,predicate,originalWouldDraw,candidateA,candidateB,candidateC,viewcompat::label(independent.evidence),viewcompat::testLabel(viewcompat::testReason.load()),viewcompat::testAction.load(),candidates.input0,candidates.input1,double(candidates.offsets[0]),double(candidates.offsets[1]),double(candidates.offsets[2]),double(candidates.offsets[3]),double(candidates.offsets[4]),double(candidates.offsets[5]),double(candidates.clock),candidates.forceActive);
  enqueue(row);
 }
 inline void pre() noexcept {try{

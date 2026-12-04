@@ -65,7 +65,6 @@ inline bool select(std::uint32_t renderable,Context& ctx) noexcept {
  if(!ctx.camera->active||ctx.camera->epoch!=currentEpoch.load(std::memory_order_acquire))return false;
  auto tick=GetTickCount64(),sample=localTick.load(std::memory_order_acquire);
  if(tick<sample||tick-sample>500)return false;
- if(ctx.options->compatibilityMode==CompatibilityMode::Test&&testActionDuringDraw())return false;
  ctx.handle=currentHandle.load(std::memory_order_acquire);
  auto index=ctx.handle&4095u;
  if(ctx.handle==0xffffffffu||index>=source_entities::profile::MaxNetworked||!source_entities::list)return false;
@@ -74,6 +73,7 @@ inline bool select(std::uint32_t renderable,Context& ctx) noexcept {
  source_entities::wire::Entry entry{};
  if(!source_entities::wire::load(source_entities::reader,entries+index*sizeof(entry),entry)||
     entry.entity!=base||entry.serial!=(ctx.handle>>12))return false;
+ if(ctx.options->compatibilityMode==CompatibilityMode::Test&&readAction(base,actionOffset.load())==1)return false;
  return true;
 }
 template<class Original> inline void draw(const void* info,visual::Matrix3x4* bones,
@@ -215,6 +215,12 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
   measured.view=viewcompat::classify(measuredPose,motion.origin,std::nullopt);
  }
  const int passShoulder=testMode?0:measured.shoulder;
+ // Do not transform grossly remote/invalid secondary cameras merely because
+ // the main-view test policy is locked to first person.
+ if(testMode&&measuredCamera&&measured.originKnown&&
+    (measured.view.horizontal>256.f||measured.view.eyeHeight< -40.f||measured.view.eyeHeight>220.f)){
+  original(bones,origin);return;
+ }
  const bool observedFirst=measuredCamera&&measured.view.evidence==viewcompat::Mode::First;
  const bool secondaryPass=measuredCamera&&mainView.isSecondary(
       committedFirst,passShoulder,measured.originKnown,

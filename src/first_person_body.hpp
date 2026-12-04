@@ -42,7 +42,7 @@ inline int readAction(std::uint32_t entity,int offset) noexcept {
  return int(word);
 }
 inline bool testIdentity() noexcept {
- auto base=localBase.load();auto handle=currentHandle.load();auto now=GetTickCount64(),tick=localTick.load();
+ auto base=localBase.load();auto handle=currentHandle.load();auto now=std::uint64_t(GetTickCount64()),tick=localTick.load();
  if(!validatedLocal.load()||!base||handle==0xffffffffu||!source_entities::list||
     currentEpoch.load()!=source_camera::epoch||now<tick||now-tick>250)return false;
  auto entries=std::uint32_t(std::int64_t(std::uintptr_t(source_entities::list))+source_entities::profile::EntryBaseDelta);
