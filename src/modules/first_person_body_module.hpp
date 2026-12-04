@@ -149,7 +149,8 @@ inline modules::Module create(){
                   int studioFlags,void* context,modules::StudioNext next){
   // No model metadata, pointer reads or pose processing while FPB is off.
   if(!firstperson::effectiveEnabled()||
-     !firstperson::native::active.load(std::memory_order_acquire)){
+     (!firstperson::native::active.load(std::memory_order_acquire)&&
+       !(firstperson::frameCompatibility.load()==firstperson::CompatibilityMode::Strict&&viewcompat::enteringFirst.load()))){
    next(context,bones,origin);return;
   }
   if(firstperson::freecamerabody::passOriginalStudio(

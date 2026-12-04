@@ -176,8 +176,7 @@ struct MainViewPassFilter {
      !sameIdentity(e,h,c)||now<observedAt||
      now-observedAt>MaxReferenceAgeMs)return false;
   // Preserve the existing large-horizontal-offset exclusion.
-  if(originXY>=14.f&&originZ>=30.f&&originZ<=88.f&&
-     dango::length(camera-lastEye)>=12.f)return true;
+  if(originXY>=14.f&&dango::length(camera-lastEye)>=12.f)return true;
   // Logs: a centered main eye at Z~62 and a separate lower eye
   // at XY~3/Z~44 both classified as first-person. Only a grounded,
   // non-ducking near-offset eye can be filtered by the vertical rule.

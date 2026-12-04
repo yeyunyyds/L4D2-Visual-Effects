@@ -86,7 +86,7 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
  }
  const auto actualShoulder=viewcompat::readShoulder();probeShoulder=actualShoulder?(*actualShoulder?1:0):-1;
  const auto shoulder=(freeCameraRequested&&compat)?
-    viewcompat::readShoulder():std::optional<bool>{};
+    actualShoulder:std::optional<bool>{};
  const auto bodyMode=freecamerabody::choose(freeCameraRequested,
                                             compat,shoulder);
  if(bodyMode!=freecamerabody::Mode::NormalView){
@@ -103,7 +103,7 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
   // Normal game view retains all existing compatibility behavior.
   auto origin=viewcompat::freshLocalOrigin(entry.entity);
   if(!origin && frame->tick+75>=camera.tick)origin=actor->networkOrigin;
-  const auto viewed=viewcompat::detectAndCommit(camera,origin);
+  const auto viewed=viewcompat::detectAndCommit(camera,origin,actualShoulder);
   viewcompat::status=viewed==viewcompat::Mode::First?"第一人称：身体显示已启用":
       viewed==viewcompat::Mode::Third?(cfg->compatibilityMode==CompatibilityMode::Loose?
         "第三人称：原生门控持续放行，不修改模型":"第三人称：恢复原生绘制"):
@@ -112,7 +112,8 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
  }else if(viewcompat::mode.load(std::memory_order_acquire)!=viewcompat::Mode::Unknown){
   viewcompat::reset();viewcompat::status="视角兼容已关闭";
  }
-  currentHandle=handle;currentEpoch=camera.epoch;localBase=entry.entity;localTick=camera.tick;
+  if(currentHandle.load()!=handle||currentEpoch.load()!=camera.epoch)++cosmeticGeneration;
+ currentHandle=handle;currentEpoch=camera.epoch;localBase=entry.entity;localTick=camera.tick;
  validatedLocal=true;
  // The one-byte patch previously stayed active through third-person views,
  // even when the Studio cosmetic gate refused to alter the bones. That

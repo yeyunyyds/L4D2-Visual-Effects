@@ -4,6 +4,7 @@
 #include "first_person_body_math.hpp"
 #include "studio_cache.hpp"
 #include "studio_draw_context.hpp"
+#include "first_person_draw_plan.hpp"
 #include "first_person_body_parts.hpp"
 #include "first_person_dynamic_alignment.hpp"
 #include "first_person_distance_probe.hpp"
@@ -52,8 +53,7 @@ struct Context {
  std::uint32_t handle=0xffffffffu;
 };
 inline bool select(std::uint32_t renderable,Context& ctx) noexcept {
- if(!native::active.load(std::memory_order_acquire)||
-    !validatedLocal.load(std::memory_order_acquire))return false;
+ if(!validatedLocal.load(std::memory_order_acquire))return false;
  auto base=localBase.load(std::memory_order_acquire);
  if(!base||renderable!=base+4)return false;
  ctx.options=std::atomic_load(&options);
@@ -131,7 +131,6 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
   }
  }
  // Read original-to-FPB matrices and live entity origin before cosmetics.
- static thread_local viewpolicy::Gate distanceGate;
  static thread_local distanceprobe::Recorder recorder;
  static thread_local dynamic::Track tracking;
  static thread_local viewpolicy::CameraGapHold cameraGap;
@@ -144,16 +143,18 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
  static thread_local int cameraLogState=0;
  static thread_local bool wasDebug=false;
  static thread_local std::uint64_t lastSecondaryTrace=0;
- static thread_local unsigned gateGeneration=0;
+ static thread_local unsigned gateGeneration=0,viewGeneration=0;
+ static thread_local std::shared_ptr<const Settings> lastSettings;
  static thread_local CompatibilityMode lastCompatibility=CompatibilityMode::Off;
  static thread_local std::uint32_t gateEpoch=0,gateHandle=0xffffffffu,gateChecksum=0;
  const auto requestedGeneration=cosmeticGeneration.load();
  const bool fpbDebug=visual::logging::periodicDebugEnabled();
  // Info fast path: do not clear recorder strings on every Studio draw.
  if(fpbDebug!=wasDebug){recorder.reset();cameraLogState=0;wasDebug=fpbDebug;}
- if(gateGeneration!=requestedGeneration||lastCompatibility!=settings->compatibilityMode){
-  distanceGate.reset();tracking.reset();cameraGap.reset();mainView.reset();alignment.reset();retainedAt=0;
-  gateGeneration=requestedGeneration;lastCompatibility=settings->compatibilityMode;
+ const auto currentViewGeneration=viewcompat::generation.load();
+ if(gateGeneration!=requestedGeneration||lastCompatibility!=settings->compatibilityMode||viewGeneration!=currentViewGeneration||lastSettings!=settings){
+  tracking.reset();cameraGap.reset();mainView.reset();alignment.reset();retainedAt=0;
+  gateGeneration=requestedGeneration;viewGeneration=currentViewGeneration;lastCompatibility=settings->compatibilityMode;lastSettings=settings;
  }
  dango::GameCameraFrame measuredFrame{};dango::CameraPose measuredPose{};
  dynamic::Rig measuredRig{};distanceprobe::Sample measured{};
@@ -162,14 +163,14 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
  const ModelProfile* prof=nullptr;
  parts::Selection plan{};
  if(ready)plan=parts::discover(*studio);
+ if(ready&&(gateEpoch!=ctx.camera->epoch||gateHandle!=ctx.handle||gateChecksum!=studio->checksum)){
+  gateEpoch=ctx.camera->epoch;gateHandle=ctx.handle;gateChecksum=studio->checksum;
+  tracking.reset();cameraGap.reset();mainView.reset();alignment.reset();retainedAt=0;
+ }
  if(measuredCamera){
   measuredRig=dynamic::discover(*studio,settings->fallbackEyeHeight);
   measured=distanceprobe::measure(*studio,measuredRig,plan,temporary,measuredPose,localBase.load());
   prof=visual::firstperson::profile(*settings,visual::canonicalModel(studio->name),studio->checksum);
-  if(gateEpoch!=ctx.camera->epoch||gateHandle!=ctx.handle||gateChecksum!=studio->checksum){
-   gateEpoch=ctx.camera->epoch;gateHandle=ctx.handle;gateChecksum=studio->checksum;
-   distanceGate.reset();tracking.reset();cameraGap.reset();mainView.reset();alignment.reset();retainedAt=0;
-  }
  }
  const auto wallNow=GetTickCount64();
  // The engine's draw-time matrix may belong to another render pass. Do not
@@ -183,7 +184,7 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
      viewcompat::mode.load(std::memory_order_acquire)==viewcompat::Mode::First;
  const bool observedFirst=measuredCamera&&measured.view.evidence==viewcompat::Mode::First;
  const bool secondaryPass=measuredCamera&&mainView.isSecondary(
-      committedFirst&&observedFirst,measured.shoulder,measured.originKnown,
+      committedFirst,measured.shoulder,measured.originKnown,
       measured.view.horizontal,measured.view.eyeHeight,measuredPose.eye,
       ctx.camera->epoch,ctx.handle,studio->checksum,wallNow,measured.flags);
  if(secondaryPass){
@@ -212,35 +213,30 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
  const bool compatibility=compatibilityEnabled(compatibilityMode);
  viewpolicy::Decision decision{};
  bool retainedCamera=false;
+ const auto pathPlan=presentation::choose(compatibilityMode,viewcompat::mode.load(),viewcompat::enteringFirst.load(),probeShoulder.load(),native::active.load());
+ decision.full=pathPlan==presentation::Path::Full;
+ decision.reason=decision.full?"committed-first":"native-view";
  if(compatibilityMode==CompatibilityMode::Strict){
-  if(measuredCamera){
-   decision=distanceGate.update({
-    measured.originKnown,measured.eyeKnown,measured.headKnown,
-    measured.view.evidence==viewcompat::Mode::First&&viewcompat::mode.load()==viewcompat::Mode::First,
-    measured.entityOrigin,measuredPose.eye,dango::length(measured.eyeDelta),measured.headDistance,measured.shoulder,tick});
-   // Only a measured, positively identified first-person sample can arm the
-   // 48ms grace period. A rejected/third-person observation clears it.
-   cameraGap.observe(decision.full&&measured.view.evidence==viewcompat::Mode::First&&
-       measured.shoulder==0&&viewcompat::mode.load()==viewcompat::Mode::First,
-       ctx.camera->epoch,ctx.handle,studio->checksum,wallNow);
-  }else if(ready&&cameraGap.accept(
-       ready,viewcompat::mode.load()==viewcompat::Mode::First,probeShoulder.load(),
-       ctx.camera->epoch,ctx.handle,studio->checksum,wallNow,ctx.camera->tick)){
-   decision.full=true;decision.reason="camera-grace";retainedCamera=true;
-   ++cameraGraceApplied;
-  }else{
-   distanceGate.reset();cameraGap.reset();retainedAt=0;
-   if(ready)++cameraGraceDenied;
+  // Same-draw geometry is only an isolation signal, never a view transition.
+  // Unverified passes cannot update main alignment history.
+  if(decision.full&&measuredCamera&&measured.view.evidence==viewcompat::Mode::Third){
+   original(bones,origin);return;
   }
+  if(measuredCamera&&decision.full){
+   cameraGap.observe(measured.view.evidence==viewcompat::Mode::First&&measured.shoulder==0,
+    ctx.camera->epoch,ctx.handle,studio->checksum,wallNow);
+  }else if(decision.full&&ready){
+   retainedCamera=cameraGap.accept(true,true,probeShoulder.load(),ctx.camera->epoch,ctx.handle,studio->checksum,wallNow,ctx.camera->tick);
+   if(retainedCamera)++cameraGraceApplied;else ++cameraGraceDenied;
+  }
+  // Provisional returning view: require near-centered current geometry and a
+  // head proximity check. No forcing of an extra native draw.
+  decision.earlyHead=pathPlan==presentation::Path::ReturningHead&&measuredCamera&&
+    measured.view.evidence==viewcompat::Mode::First&&measured.originKnown&&
+    measured.view.horizontal<=2.5f&&measured.headKnown&&measured.headDistance<=10.f;
  }else{
-  distanceGate.reset();cameraGap.reset();
-  if(compatibilityMode==CompatibilityMode::Loose){
-   // Historical b81d8ec4: the committed frame view is the only compatibility
-   // decision; no draw-distance gate, early head, or 80ms Studio re-entry.
-   decision.full=frameCompatibility.load()==compatibilityMode&&
-       visibility::allowLooseCosmetics(viewcompat::mode.load(std::memory_order_acquire));
-   decision.reason=decision.full?"loose-first":"loose-native";
-  }else{decision.full=true;decision.reason="compat-off";}
+  cameraGap.reset();
+  if(compatibilityMode==CompatibilityMode::Loose&&frameCompatibility.load()!=compatibilityMode)decision.full=false;
  }
  if(fpbDebug){
   // Log only transitions: an unretained invalid camera draw is diagnostically
@@ -259,7 +255,7 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
  const char* path="native";
  dango::Vec3 applied{};float appliedYaw=0;bool haveApplied=false;
  if(!decision.full){
-  tracking.reset();alignment.reset();retainedAt=0;
+  // View generation changes invalidate history; transient pass rejection does not.
   dynamicStatus=u8"视角组合判断：保留原生位置";
   if(ready&&settings->hideHead&&decision.earlyHead){
    auto result=parts::apply(*studio,plan,temporary,true,false);
@@ -313,7 +309,8 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
   // A failed draw cannot instantly activate the differently placed manual
   // pose. After a sustained failure the manual path remains stable until
   // dynamic solutions have recovered continuously for 80ms.
-  deferManual=choice!=viewpolicy::AlignmentStability::Choice::Manual;
+  deferManual=choice==viewpolicy::AlignmentStability::Choice::Hold&&dynamicMoved;
+  // If a held transform cannot actually be applied, use the safe manual path.
   if(!dynamicMoved){
    ++dynamicRejected;
    if(ready)dynamicStatus=deferManual?

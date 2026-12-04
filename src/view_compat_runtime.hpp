@@ -13,13 +13,14 @@
 namespace visual::viewcompat {
 inline std::atomic<std::uintptr_t> acceptedImage{0};
 inline std::atomic<Mode> mode{Mode::Unknown};
+inline std::atomic<bool> enteringFirst{false};
 inline std::atomic<unsigned> generation{1};
 inline std::atomic<const char*> status{"View compatibility disabled"};
 inline std::atomic<int> shoulderValue{-1};
 inline std::atomic<int> horizontalUnits{-1},eyeHeightUnits{-1};
 inline CameraLatch latch{}; // Game-thread only: never modified from Studio draw.
 inline void reset() noexcept {
- latch.reset();
+ latch.reset();enteringFirst=false;
  if(mode.exchange(Mode::Unknown,std::memory_order_acq_rel)!=Mode::Unknown)
   generation.fetch_add(1,std::memory_order_acq_rel);
  status="View mode unverified";
@@ -72,9 +73,9 @@ inline std::optional<dango::Vec3> freshLocalOrigin(std::uint32_t entity) noexcep
 // Only called from firstperson::onFrame after the local player is verified.
 // Draw-time code reads the committed mode but does not update it.
 inline Mode detectAndCommit(const dango::GameCameraFrame& camera,
-                            const std::optional<dango::Vec3>& origin) noexcept {
+                            const std::optional<dango::Vec3>& origin,
+                            const std::optional<bool>& shoulder) noexcept {
  dango::CameraPose pose{};
- auto shoulder=readShoulder();
  shoulderValue=shoulder?(*shoulder?1:0):-1;
  Observation evidence{};
  if(camera.active&&dango::cameraPose(camera,pose))
@@ -86,6 +87,7 @@ inline Mode detectAndCommit(const dango::GameCameraFrame& camera,
  eyeHeightUnits=std::isfinite(evidence.eyeHeight)?int(evidence.eyeHeight):-1;
  auto previous=mode.load(std::memory_order_acquire);
  auto resolved=latch.update(evidence.evidence,camera.tick,camera.epoch);
+ enteringFirst=resolved!=Mode::First&&latch.candidate==Mode::First&&evidence.evidence==Mode::First;
  if(resolved!=previous){
   mode.store(resolved,std::memory_order_release);
   generation.fetch_add(1,std::memory_order_acq_rel);
