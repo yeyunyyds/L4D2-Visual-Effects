@@ -94,11 +94,15 @@ inline HRESULT WINAPI draw(void*,const l4npresent::Draw* f){
    return S_OK;
   }();
  }catch(...){result=E_FAIL;}
- auto restored=guard.restore();if(FAILED(restored))result=restored;
+ auto restored=guard.restore();if(FAILED(restored))result=E_UNEXPECTED;
  if(FAILED(result)){paintStatus="Overlay transaction failed";if(features)features->unavailable("overlay transaction failed");}
  return result;
 }
-inline void WINAPI finish(void*) noexcept {}
+inline void WINAPI finish(void*,std::uint32_t outcome) noexcept {
+ if(outcome==l4npresent::RestoreFailed)paintStatus="Present Broker suspended: restore failed";
+ else if(outcome==l4npresent::DrawFailed)paintStatus="Present Broker discarded overlay frame";
+ else if(outcome==l4npresent::Skipped)paintStatus="Present Broker skipped overlay";
+}
 inline HRESULT WINAPI deviceCreated(void*,IDirect3DDevice9* d){
  releaseState();overlaywindow::invalidate();hud.release();if(features)features->deviceCreated(d);return S_OK;
 }
