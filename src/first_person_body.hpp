@@ -131,12 +131,12 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
  }
  flagsOffset=cachedFlags;originOffset=cachedOrigin;velocityOffset=cachedVelocity;actionOffset=cachedAction;
  const auto actualShoulder=viewcompat::readShoulder();probeShoulder=actualShoulder?(*actualShoulder?1:0):-1;
- const auto shoulder=(freeCameraRequested&&compat)?
-    actualShoulder:std::optional<bool>{};
- const auto bodyMode=freecamerabody::choose(freeCameraRequested,
-                                            compat,cfg->compatibilityMode==CompatibilityMode::Test?std::optional<bool>{}:shoulder);
+ // Avoid GCC's maybe-uninitialized optional temporary on the x86 build.
+ const auto bodyMode=!freeCameraRequested?freecamerabody::Mode::NormalView:
+    (compat&&cfg->compatibilityMode!=CompatibilityMode::Test&&actualShoulder.value_or(false)?
+       freecamerabody::Mode::NativeThirdPerson:freecamerabody::Mode::WorldAnchored);
  if(bodyMode!=freecamerabody::Mode::NormalView){
-  viewcompat::shoulderValue=shoulder?(*shoulder?1:0):-1;
+  viewcompat::shoulderValue=compat?probeShoulder.load():-1;
   viewcompat::horizontalUnits=-1;viewcompat::eyeHeightUnits=-1;
   if(bodyMode==freecamerabody::Mode::NativeThirdPerson){
    // An actual native third-person camera already controls local player
