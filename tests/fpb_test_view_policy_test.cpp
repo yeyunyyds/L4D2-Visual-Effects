@@ -11,6 +11,9 @@ int main(){
  assert(s.update(0,0,third,true,120,1)==Mode::Third);
  assert(s.update(0,0,first,true,150,1)==Mode::Third);
  assert(s.update(0,0,first,true,246,1)==Mode::First);
+ assert(s.update(1,0,first,true,250,1)==Mode::Third);
+ assert(s.update(0,0,first,true,2000,1)==Mode::Third);
+ assert(s.update(0,0,first,true,2096,1)==Mode::First);
  s.reset();
  assert(s.update(0,1,first,true,100,1)==Mode::Unknown);
  assert(s.update(0,1,first,true,196,1)==Mode::First);

@@ -27,7 +27,8 @@ inline void afterFrame(const dango::GameCameraFrame& frame,bool freeCamera) {
  // Cheap interruption guards even between healthy 1 Hz polls.
  if(!cfg->enabled||!cfg->dynamicAnchor||!cfg->autoRecovery||freeCamera||
     !frame.active||!validatedLocal.load()||!native::active.load()||
-    probeShoulder.load()!=0||currentEpoch.load()!=frame.epoch){
+    (cfg->compatibilityMode==CompatibilityMode::Test?
+      frameDrawPath.load()!=presentation::Path::Full:probeShoulder.load()!=0)||currentEpoch.load()!=frame.epoch){
   policy.interrupt();return;
  }
  if(!policy.due(frame.tick))return;

@@ -22,7 +22,13 @@ struct TestLatch {
  }
  Mode update(int action,int shoulder,const Observation& geo,bool valid,
              std::uint64_t tick,std::uint32_t e) noexcept {
-  if(epoch!=e||tick<lastTick|| (lastTick&&tick-lastTick>1000))reset();
+  if(epoch!=e||tick<lastTick)reset();
+  else if(lastTick&&tick-lastTick>1000){
+   // A pause may interrupt the observation window, but must not erase an
+   // outstanding action return and permit an immediate shoulder lock.
+   geometry.reset();centered=false;
+   if(!returnPending)committed=Mode::Unknown;
+  }
   epoch=e;lastTick=tick;entering=false;
   if(action==1)return forceAction(tick,e);
   if(returnPending){

@@ -138,6 +138,8 @@ inline void refresh(const dango::GameCameraFrame& f){
   dump(image,0x251a75,22,"force-view-recv-registration");
   dump(image,0x25ac21,29,"force-view-table-registration");
   dump(image,0x27c710,81,"input-thirdperson-query-guard");
+  dump(image,0x2693b0,16,"use-action-dword-getter");
+  dump(image,0x26b4d0,192,"native-external-camera-condition-entry");
   std::array<std::uint8_t,sizeof(branch::GateBytes)> gate{};
   std::array<std::uint8_t,sizeof(nativeprobe::CheckedGetter)> getter{};
   std::array<std::uint8_t,sizeof(nativeprobe::GateCallerPrefix)> caller{};

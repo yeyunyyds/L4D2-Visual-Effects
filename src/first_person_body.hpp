@@ -118,7 +118,9 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
   const auto& fields=pair.second.fields;
   auto flags=fields.find("m_fFlags"),origin=fields.find("m_vecOrigin");
   auto action=fields.find("m_iCurrentUseAction");
-  if(action!=fields.end()&&action->second.type==0&&action->second.offset<=65532u)cachedAction=int(action->second.offset);
+  // Verified on the uploaded client build: the action accessor reads a
+  // full DWORD at +0x1ba8. Reject mismatched storage instead of guessing.
+  if(action!=fields.end()&&action->second.type==0&&action->second.offset==0x1ba8u)cachedAction=int(action->second.offset);
   auto velocity=fields.find("m_vecVelocity[0]");
   if(velocity==fields.end()||velocity->second.type!=2)velocity=fields.find("m_vecVelocity");
   if(velocity!=fields.end()&&velocity->second.type==2&&velocity->second.offset<=65524u)cachedVelocity=int(velocity->second.offset);

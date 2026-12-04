@@ -258,7 +258,8 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
  if(compatibilityMode==CompatibilityMode::Strict||testMode){
   // Same-draw geometry is only an isolation signal, never a view transition.
   // Unverified passes cannot update main alignment history.
-  if(!testMode&&decision.full&&measuredCamera&&measured.view.evidence==viewcompat::Mode::Third){
+  if((!testMode||viewcompat::testReason.load()!=viewcompat::TestReason::ShoulderLock)&&
+     decision.full&&measuredCamera&&measured.view.evidence==viewcompat::Mode::Third){
    original(bones,origin);return;
   }
   if(measuredCamera&&decision.full){
