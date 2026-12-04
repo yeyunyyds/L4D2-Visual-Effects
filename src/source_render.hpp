@@ -53,6 +53,7 @@ inline std::atomic<const char*> identifyReason{"No target draw yet"},poseReason{
 inline std::atomic<const char*> status{"Waiting for game modules"};
 using PoseModifier=bool(*)(std::uint32_t,std::uint32_t,const Matrix3x4*,const Vec3&,Matrix3x4*,unsigned,unsigned&);
 inline std::atomic<PoseModifier> poseModifier{nullptr};
+inline std::atomic<bool(*)(std::uint32_t)> poseCandidate{nullptr};
 // Studio draw decoration follows all existing pose modifiers, and never changes
 // the shared render implementation's dependency on feature modules.
 using StudioNext=void(*)(void*,Matrix3x4*,const Vec3&);
@@ -321,7 +322,14 @@ inline void __fastcall studioHook(void* self,void*,void* results,const void* inf
  }
  perf::event(perf::Metric::DrawDispatch);
  drawcontext::Scope drawScope(info);
- auto modifier=poseModifier.load(std::memory_order_acquire);if(!modifier){studioCore(self,nullptr,results,info,bones,flex,delayed,origin,flags);return;}
+ auto modifier=poseModifier.load(std::memory_order_acquire);
+ if(modifier){
+  try{if(auto candidate=poseCandidate.load(std::memory_order_acquire)){
+   std::uint32_t renderable=0;
+   if(!bones||!drawcontext::read(info,24,renderable)||!candidate(renderable))modifier=nullptr;
+  }}catch(...){modifier=nullptr;}
+ }
+ if(!modifier){studioCore(self,nullptr,results,info,bones,flex,delayed,origin,flags);return;}
  if(boneLimit.load()==256)studioCompose<256>(self,results,info,bones,flex,delayed,origin,flags,modifier);else studioCompose<128>(self,results,info,bones,flex,delayed,origin,flags,modifier);
 }
 

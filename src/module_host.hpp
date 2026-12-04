@@ -23,7 +23,8 @@ struct Module {
  std::function<bool()> needsEntities,needsCombat,needsCompatibility;
  std::function<void()> prepare,quiesce,stop;
  std::function<void(const dango::GameCameraFrame&)> frame;
- std::function<bool()> needsFrame;
+ std::function<bool()> needsFrame,needsPrepare,needsTick,needsPollOverlay;
+ std::function<bool(std::uint32_t)> poseCandidate;
  std::function<void(std::uint64_t)> tick;
  std::function<unsigned()> pollInterval;
  std::function<void(const nlohmann::json&)> load;
@@ -51,12 +52,12 @@ class Host {
 public:
  void add(Module m){if(frozen)throw std::logic_error("module host is frozen");if(m.id.empty())throw std::invalid_argument("empty module id");for(auto& e:entries)if(e.id==m.id)throw std::invalid_argument("duplicate module id");entries.push_back(std::move(m));}
  void freeze(){frozen=true;}
- void prepare(){if(!quiet)for(auto& e:entries)if(e.prepare)e.prepare();}
+ void prepare(){if(!quiet)for(auto& e:entries)if(e.prepare&&(!e.needsPrepare||e.needsPrepare()))e.prepare();}
  bool needsEntities()const{if(stopped)return false;for(auto& e:entries)if(e.needsEntities&&e.needsEntities())return true;return false;}
  bool needsCombat()const{if(quiet)return false;for(auto& e:entries)if(e.needsCombat&&e.needsCombat())return true;return false;}
  bool needsCompatibility()const{if(quiet)return false;for(auto& e:entries)if(e.needsCompatibility&&e.needsCompatibility())return true;return false;}
  void frame(const dango::GameCameraFrame& f){if(!stopped)for(auto& e:entries)if(e.frame&&(!e.needsFrame||e.needsFrame()))e.frame(f);}
- void tick(std::uint64_t t){if(!quiet)for(auto& e:entries)if(e.tick)e.tick(t);}
+ void tick(std::uint64_t t){if(!quiet)for(auto& e:entries)if(e.tick&&(!e.needsTick||e.needsTick()))e.tick(t);}
  unsigned pollInterval()const{unsigned result=200;for(auto& e:entries)if(e.pollInterval)result=std::min(result,e.pollInterval());return std::max(1u,result);}
  void load(const nlohmann::json& j){for(auto& e:entries)if(e.load)e.load(j);}
  void save(nlohmann::json& j)const{for(auto& e:entries)if(e.save)e.save(j);}
@@ -65,7 +66,7 @@ public:
  bool adjust(std::uintptr_t id,int delta){for(auto& e:entries)if(e.adjust&&e.adjust(id,delta))return true;return false;}
  std::string rootItems()const{std::vector<const Module*> ordered;for(auto& e:entries)if(e.rootItem)ordered.push_back(&e);std::stable_sort(ordered.begin(),ordered.end(),[](auto a,auto b){return a->menuOrder<b->menuOrder;});std::string out;for(auto e:ordered)out+=e->rootItem();return out;}
  std::string diagnostics()const{std::string out;for(auto& e:entries)if(e.diagnostics)out+=" ["+e.id+" "+e.diagnostics()+"]";return out;}
- void pollOverlay(const dango::GameCameraFrame& f,bool escape,bool menu,bool foreground){if(quiet)return;for(auto& e:entries)if(e.pollOverlay)e.pollOverlay(f,escape,menu,foreground);}
+ void pollOverlay(const dango::GameCameraFrame& f,bool escape,bool menu,bool foreground){if(quiet)return;for(auto& e:entries)if(e.pollOverlay&&(!e.needsPollOverlay||e.needsPollOverlay()))e.pollOverlay(f,escape,menu,foreground);}
  bool needsOverlay()const{if(quiet)return false;for(auto& e:entries)if((e.needsOverlay&&e.needsOverlay())||(e.needsNativeOverlay&&e.needsNativeOverlay()))return true;return false;}
  bool needsNativeOverlay()const{if(quiet)return false;for(auto& e:entries)if(e.needsNativeOverlay&&e.needsNativeOverlay())return true;return false;}
  void drawOverlay(IDirect3DDevice9* d,float w,float h){if(quiet)return;for(auto& e:entries)if(e.drawOverlay)try{e.drawOverlay(d,w,h);}catch(...){if(e.unavailable)e.unavailable("overlay exception");}}
@@ -82,6 +83,7 @@ public:
  bool modifying()const{if(quiet)return false;for(auto& e:entries)if(e.modifying&&e.modifying())return true;return false;}
  void observeModel(std::uint32_t header,int index,const dango::Vec3& origin){if(quiet)return;for(auto& e:entries)if(e.observeModel&&e.observing&&e.observing())e.observeModel(header,index,origin);}
  void observeStudio(std::uint32_t header,std::uint32_t entity,const dango::Vec3& origin){if(quiet)return;for(auto& e:entries)if(e.observeStudio&&e.observing&&e.observing())e.observeStudio(header,entity,origin);}
+ bool mayModifyPose(std::uint32_t entity){if(quiet)return false;for(auto& e:entries)if(e.modifyPose&&e.modifying&&e.modifying()&&(!e.poseCandidate||e.poseCandidate(entity)))return true;return false;}
  bool modifyPose(std::uint32_t header,std::uint32_t entity,const Matrix3x4* input,const dango::Vec3& origin,Matrix3x4* output,unsigned capacity,unsigned& count){if(quiet)return false;for(auto& e:entries)if(e.modifyPose&&e.modifying&&e.modifying()&&e.modifyPose(header,entity,input,origin,output,capacity,count))return true;return false;}
  void quiesce(){if(quiet.exchange(true))return;for(auto i=entries.rbegin();i!=entries.rend();++i)if(i->quiesce)i->quiesce();}
  void stop(){if(stopStarted.exchange(true))return;quiesce();stopped=true;for(auto i=entries.rbegin();i!=entries.rend();++i)if(i->stop)i->stop();}

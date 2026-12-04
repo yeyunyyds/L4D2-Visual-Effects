@@ -21,10 +21,10 @@ inline void publishObservers(){auto& h=host();
  render::modelObserver=h.observing()?+[](std::uint32_t header,int index,const dango::Vec3& origin){host().observeModel(header,index,origin);}:nullptr;
  render::studioObserver=h.observing()?+[](std::uint32_t header,std::uint32_t entity,const dango::Vec3& origin){host().observeStudio(header,entity,origin);}:nullptr;
 }
-inline void finishRender(){publishBodyDecorator();publishObservers();render::poseModifier=host().modifying()?+[](std::uint32_t header,std::uint32_t entity,const Matrix3x4* input,const dango::Vec3& origin,Matrix3x4* output,unsigned capacity,unsigned& count){return host().modifyPose(header,entity,input,origin,output,capacity,count);}:nullptr;}
-inline void disconnectRender(){render::modelObserver=nullptr;render::studioObserver=nullptr;render::poseModifier=nullptr;render::studioDecorator=nullptr;}
+inline void finishRender(){publishBodyDecorator();publishObservers();render::poseCandidate=+[](std::uint32_t entity){return host().mayModifyPose(entity);};render::poseModifier=host().modifying()?+[](std::uint32_t header,std::uint32_t entity,const Matrix3x4* input,const dango::Vec3& origin,Matrix3x4* output,unsigned capacity,unsigned& count){return host().modifyPose(header,entity,input,origin,output,capacity,count);}:nullptr;}
+inline void disconnectRender(){render::modelObserver=nullptr;render::studioObserver=nullptr;render::poseModifier=nullptr;render::poseCandidate=nullptr;render::studioDecorator=nullptr;}
 inline void install(){
- auto& h=host();modules::Module aim;aim.id="aim";aim.needsEntities=aimruntime::hasPending;aim.frame=aimruntime::onFrame;aim.quiesce=aimruntime::stop;
+ auto& h=host();modules::Module aim;aim.id="aim";aim.needsEntities=aimruntime::hasPending;aim.needsFrame=aimruntime::hasPending;aim.frame=aimruntime::onFrame;aim.quiesce=aimruntime::stop;
  // Preserve the original game-thread order. Menu order is separately declared.
  h.add(std::move(aim));
  h.add(deformationfeature::create());

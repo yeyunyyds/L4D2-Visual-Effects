@@ -692,11 +692,16 @@ inline void poll(bool escape,bool menu,bool gameForeground){
  ++keyPolls;
  static bool held=false;
  static int previousVk=0;
+ static bool wasDemanded=true;
  const bool session=externalSession.load(std::memory_order_acquire);
  const bool cameraWanted=requested.load(std::memory_order_acquire)||session;
  const bool keyEnabled=f6Binding.load(std::memory_order_acquire)||session;
  bool typing=false;
- {std::lock_guard<std::mutex> lock(motionMutex);refreshTextLocked(GetTickCount64(),cameraWanted||keyEnabled);typing=textInputBlocked.load();}
+ // Preserve the first idle poll to release text/hotkey state. Further idle
+ // polls publish menu blocking without taking the motion mutex.
+ const bool demanded=cameraWanted||keyEnabled;
+ if(demanded||wasDemanded){std::lock_guard<std::mutex> lock(motionMutex);refreshTextLocked(GetTickCount64(),demanded);typing=textInputBlocked.load();}
+ wasDemanded=demanded;
  // Escape used to close chat must not be treated as an AFK interruption.
  escape=escape&&!typing;
  externalMenuBlocked.store(escape||menu||!gameForeground,std::memory_order_release);

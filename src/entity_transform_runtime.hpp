@@ -130,6 +130,16 @@ inline void onFrameWork(const dango::GameCameraFrame& camera,unsigned limit){own
 }
 inline void onFrame(const dango::GameCameraFrame& camera,unsigned limit)noexcept{try{onFrameWork(camera,limit);}catch(...){live=false;for(const auto& t:pending){std::lock_guard<std::mutex> lock(t->state->mutex);restorePose(*t);restoreField(*t);}cleanup();++failures;status="形变初始化失败；已恢复并停止";}}
 
+// Only a candidate check: the actual modifier still validates epoch, handle,
+ // serial and model index. Never infer a base from an unverified offset.
+inline bool mayModifyStudio(std::uint32_t renderable){
+ if(!live.load())return false;
+ auto base=drawcontext::resolveBase(renderable);if(!base)return false;
+ auto currentTargets=std::atomic_load(&targets);auto now=GetTickCount64();
+ if(now<currentTargets->tick||now-currentTargets->tick>300)return false;
+ auto hit=currentTargets->bases.find(*base);
+ return hit!=currentTargets->bases.end()&&!hit->second->field;
+}
 inline bool studio(std::uint32_t header,std::uint32_t renderable,const Matrix3x4* bones,const dango::Vec3& origin,Matrix3x4* out,unsigned capacity,unsigned& count){if(!live||!bones)return false;auto base=drawcontext::resolveBase(renderable);if(!base)return false;auto t=target(reinterpret_cast<void*>(uintptr_t(*base)));if(!t||t->field)return false;
  static thread_local StudioCache cache;auto pose=cache.find(source_entities::reader,header,t->epoch,nullptr);if(!pose||pose->count>capacity){status="模型无有效Studio骨骼或超过骨骼上限";t->state->reason=u8"无有效Studio骨骼或超出上限";t->state->route=4;return false;}count=unsigned(pose->count);std::array<Matrix3x4,256> input;if(!source_entities::reader.read(std::uint32_t(uintptr_t(bones)),input.data(),count*48))return false;
  {std::lock_guard<std::mutex> l(t->state->mutex);auto& s=*t->state;if(t->build&&s.matrix&&s.after.size()==count){std::uint32_t pointer=0;std::array<Matrix3x4,256> currentPose;if(source_entities::wire::load(source_entities::reader,t->base+0x6c0,pointer)&&pointer==s.matrix&&source_entities::reader.read(pointer,currentPose.data(),count*48)){bool same=true,changed=false;for(unsigned i=0;i<count;++i)if(s.changed[i]){changed=true;if(std::memcmp(&currentPose[i],&s.after[i],48))same=false;}if(same&&changed)return false;}}}

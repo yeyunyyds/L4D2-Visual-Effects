@@ -112,12 +112,13 @@ inline void observeStudio(std::uint32_t,std::uint32_t renderable,const Vec3& ori
  if(source_entities::wire::load(source_entities::reader,entries+record->index*sizeof(entry),entry)&&entry.entity==*base&&entry.serial==record->serial)observeAnchor(*record,frame->epoch,origin);
 
 }
+inline bool frameCleanupPending=false; // game callback only
 inline void onFrame(const dango::GameCameraFrame& camera)try{
- if(faulted)return;
  static Predictor predictor;static std::shared_ptr<const Frame> previous;
  static std::uint32_t timerEpoch=0;static std::map<std::uint32_t,SwingStopwatch> timers;static std::map<std::uint32_t,LayerAttackDetector> layerDetectors;
  auto cfg=std::atomic_load(&options);auto frame=std::atomic_load(&source_entities::combatSnapshot);
- if(!cfg->enabled||!camera.active){if(std::atomic_load(&observerIndex)!=emptyObserverIndex)std::atomic_store(&observerIndex,emptyObserverIndex);if(!previous)return;predictor.reset();previous.reset();timers.clear();layerDetectors.clear();{std::lock_guard<std::mutex> lock(animationMutex);renderAnchors.clear();}if(std::atomic_load(&observedSnapshot)!=emptyObserved)std::atomic_store(&observedSnapshot,emptyObserved);if(std::atomic_load(&snapshot)!=emptyResult)std::atomic_store(&snapshot,emptyResult);return;}
+ if(!cfg->enabled||!camera.active||faulted){frameCleanupPending=false;if(std::atomic_load(&observerIndex)!=emptyObserverIndex)std::atomic_store(&observerIndex,emptyObserverIndex);if(!previous&&std::atomic_load(&snapshot)==emptyResult)return;predictor.reset();previous.reset();timers.clear();layerDetectors.clear();{std::lock_guard<std::mutex> lock(animationMutex);renderAnchors.clear();}if(std::atomic_load(&observedSnapshot)!=emptyObserved)std::atomic_store(&observedSnapshot,emptyObserved);if(std::atomic_load(&snapshot)!=emptyResult)std::atomic_store(&snapshot,emptyResult);return;}
+ frameCleanupPending=true;
  if(frame->epoch!=camera.epoch||camera.tick<frame->tick||camera.tick-frame->tick>250){std::atomic_store(&observerIndex,emptyObserverIndex);return;}
  refreshObserverIndex(frame);if(previous==frame)return;previous=frame;
  auto out=predictor.update(*frame,*std::atomic_load(&parameters),*cfg,warningRequested(*cfg)?localPlayerHandle(*frame):0xffffffffu);
