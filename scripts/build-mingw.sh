@@ -8,4 +8,5 @@ if ! command -v "$compiler" >/dev/null && [[ -x /workspace/tools/mingw/usr/bin/i
 fi
 perf_flags=()
 if [[ "${VISUAL_PERF_DIAGNOSTICS:-0}" == 1 ]]; then perf_flags+=(-DVISUAL_PERF_DIAGNOSTICS); fi
+if [[ "${VISUAL_FPB_ACTION_DIAGNOSTIC:-0}" == 1 ]]; then perf_flags+=(-DVISUAL_FPB_ACTION_DIAGNOSTIC); fi
 "$compiler" "${perf_flags[@]}" -std=c++17 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-misleading-indentation -Wno-cast-function-type -shared -static -Isrc -Ivendor -Ivendor/imgui src/plugin.cpp vendor/imgui/imgui.cpp vendor/imgui/imgui_draw.cpp vendor/imgui/imgui_tables.cpp vendor/imgui/imgui_widgets.cpp vendor/imgui/backends/imgui_impl_dx9.cpp src/L4D2Visual.def -o build/L4D2Visual.dll -luser32 -ld3d9 -lcomctl32 -lgdi32 -luuid -ladvapi32

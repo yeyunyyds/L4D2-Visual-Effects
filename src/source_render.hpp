@@ -59,6 +59,9 @@ inline std::atomic<bool(*)(std::uint32_t)> poseCandidate{nullptr};
 using StudioNext=void(*)(void*,Matrix3x4*,const Vec3&);
 using StudioDecorator=void(*)(const void*,Matrix3x4*,const Vec3&,int,void*,StudioNext);
 inline std::atomic<StudioDecorator> studioDecorator{nullptr};
+#ifdef VISUAL_FPB_ACTION_DIAGNOSTIC
+inline std::atomic<void(*)(const void*,int,bool)> actionDrawObserver{nullptr};
+#endif
 inline HMODULE studioModule=nullptr;
 inline std::atomic<const char*> studioProfile{u8"尚未匹配"};
 struct Context {bool valid=false;DrawIdentity identity{};std::uint32_t header{},renderable{};std::uint64_t age{};int classId=-1;};
@@ -212,12 +215,22 @@ inline std::string targetSummary() {
 }
 struct StudioPassContext {
  void* self;void* results;const void* info;float* flex;float* delayed;int flags;
+#ifdef VISUAL_FPB_ACTION_DIAGNOSTIC
+ Matrix3x4* before;
+#endif
 };
 inline void studioPass(void* self,void* results,const void* info,Matrix3x4* bones,
                        float* flex,float* delayed,const Vec3& origin,int flags){
- StudioPassContext context{self,results,info,flex,delayed,flags};
+ StudioPassContext context{self,results,info,flex,delayed,flags
+#ifdef VISUAL_FPB_ACTION_DIAGNOSTIC
+ ,bones
+#endif
+ };
  auto continuation=+[](void* data,Matrix3x4* nextBones,const Vec3& nextOrigin){
   auto& c=*static_cast<StudioPassContext*>(data);
+ #ifdef VISUAL_FPB_ACTION_DIAGNOSTIC
+  if(auto fn=actionDrawObserver.load())fn(c.info,c.flags,nextBones!=c.before);
+ #endif
   studioOriginal(c.self,c.results,c.info,nextBones,c.flex,c.delayed,nextOrigin,c.flags);
  };
  if(auto decorate=studioDecorator.load(std::memory_order_acquire))
@@ -318,6 +331,9 @@ inline void __fastcall studioHook(void* self,void*,void* results,const void* inf
     !poseModifier.load(std::memory_order_acquire)&&
     !studioObserver.load(std::memory_order_acquire)&&
     !studioDecorator.load(std::memory_order_acquire)){
+#ifdef VISUAL_FPB_ACTION_DIAGNOSTIC
+  if(auto fn=actionDrawObserver.load())fn(info,flags,false);
+#endif
   studioOriginal(self,results,info,bones,flex,delayed,origin,flags);return;
  }
  perf::event(perf::Metric::DrawDispatch);

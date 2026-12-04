@@ -11,7 +11,7 @@ root = Path(__file__).resolve().parents[1]
 binary = root / "build/L4D2Visual.dll"
 if not binary.is_file():
     raise SystemExit("Build the DLL first")
-output = root / "build/L4D2Visual-1.1.3-input-preview.zip"
+output = root / "build/L4D2Visual-1.1.3-action-camera-diagnostic.zip"
 
 files = {
     "bin/neko/plugins/L4D2Visual/hud.json": root / "defaults/hud.default.json",
@@ -37,6 +37,7 @@ except (OSError, subprocess.CalledProcessError):
     revision = "source archive"
 
 readme += "\nSource commit: " + revision + "\n"
+readme += "\nACTION CAMERA DIAGNOSTIC: replace only the DLL, keep your hud.json; enable FPB and use Strict or Loose. Return the Visual log.\n"
 readme += "\n---\n\n# 版权声明和许可证原文 / Legal notices and licenses\n"
 readme += (
     "\nThe full licenses and third-party attribution are preserved here "

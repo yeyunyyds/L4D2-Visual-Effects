@@ -27,6 +27,9 @@ inline std::atomic<void(*)(const GameCameraFrame&)> frameListener{nullptr};
 // Optional consumer predicate. No demand still permits a 1Hz lifecycle sample.
 inline std::atomic<bool(*)()> captureDemand{nullptr};
 inline std::atomic<void(*)()> shutdownListener{nullptr};
+#ifdef VISUAL_FPB_ACTION_DIAGNOSTIC
+inline std::atomic<void(*)()> actionPreRender{nullptr};
+#endif
 inline void log(const std::string& s){if(logger)logger(s);}
 inline bool readable(const void* p,size_t n){MEMORY_BASIC_INFORMATION i{};return p&&VirtualQuery(p,&i,sizeof(i))&&i.State==MEM_COMMIT&&!(i.Protect&(PAGE_GUARD|PAGE_NOACCESS))&&reinterpret_cast<uintptr_t>(p)+n<=reinterpret_cast<uintptr_t>(i.BaseAddress)+i.RegionSize;}
 inline bool owns(const void* p,HMODULE m){HMODULE owner=nullptr;return p&&GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,reinterpret_cast<const wchar_t*>(p),&owner)&&owner==m;}
@@ -69,7 +72,11 @@ inline bool sampleDuringDraw(GameCameraFrame& f){
 inline void __fastcall renderHook(void* self,void*,void* rect){
  static thread_local int depth=0;static thread_local bool wasNeeded=true;
  static thread_local ULONGLONG nextIdleCapture=0;static thread_local uint32_t lastEpoch=0;
- ++depth;if(depth==1)renderBegins.fetch_add(1,std::memory_order_relaxed);originalRender(self,rect);
+ ++depth;if(depth==1){renderBegins.fetch_add(1,std::memory_order_relaxed);
+#ifdef VISUAL_FPB_ACTION_DIAGNOSTIC
+ if(auto fn=actionPreRender.load(std::memory_order_acquire))fn();
+#endif
+ }originalRender(self,rect);
  if(depth==1){
   auto demand=captureDemand.load(std::memory_order_acquire);bool needed=!demand||demand();
   // Run one complete frame on both activation and deactivation edges, to
