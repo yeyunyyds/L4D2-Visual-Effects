@@ -110,7 +110,7 @@ struct Track {
 struct Result {bool ok=false,usedBootstrap=false;Vec3 translation{};float yawRadians=0;const char* source="unavailable";};
 inline Result compute(const StudioPose& studio,const Rig& rig,const Matrix3x4* bones,
   const dango::CameraPose& camera,const Settings& config,const ModelProfile* model,
-  std::uint32_t epoch,std::uint32_t handle,std::uint64_t tick,Track& track){
+  std::uint32_t epoch,std::uint32_t handle,std::uint64_t tick,Track& track,const std::string* cachedKey=nullptr){
  Result out{};out.source=rig.source;
  if(!config.dynamicAnchor||!bones||rig.anchor<0||unsigned(rig.anchor)>=studio.count||!valid(camera.eye))return out;
  Vec3 cameraFront{},cameraRight{};
@@ -120,7 +120,9 @@ inline Result compute(const StudioPose& studio,const Rig& rig,const Matrix3x4* b
  Vec3 bodyFront=cameraFront,bodyRight=cameraRight;
  bool haveBody=modelBasis(rig,bones,studio.count,bodyFront,bodyRight);
  // Treat model swap/respawn/map/large camera discontinuity as a new calibration.
- const auto key=canonicalModel(studio.name)+"#"+std::to_string(studio.checksum);
+ std::string localKey;
+ if(!cachedKey)localKey=canonicalModel(studio.name)+"#"+std::to_string(studio.checksum);
+ const auto& key=cachedKey?*cachedKey:localKey;
  const bool reset=!track.active||track.model!=key||track.epoch!=epoch||track.handle!=handle||
      tick<track.tick||tick-track.tick>500||dango::length(camera.eye-track.lastEye)>128.f;
  if(reset){

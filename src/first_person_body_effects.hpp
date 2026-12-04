@@ -114,10 +114,10 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
  const bool wantParts=settings->hideHead||settings->hideArms;
  const bool wantDynamic=settings->dynamicAnchor;
  const visual::StudioPose* studio=nullptr;
+ static thread_local visual::StudioCache cache;
  bool ready=false;
  const auto recovery=recoveryGeneration.load(std::memory_order_acquire);
  if(bones){
-  static thread_local visual::StudioCache cache;
   static thread_local unsigned cacheRecovery=0;
   if(cacheRecovery!=recovery){cache.clear();cacheRecovery=recovery;}
   const char* reason=nullptr;
@@ -139,7 +139,8 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
  // Last trusted render-only transform, never reused outside the camera gap.
  static thread_local dango::Vec3 retainedTranslation{};
  static thread_local float retainedYaw=0.f;
- static thread_local std::uint64_t retainedAt=0;
+ static thread_local std::uint64_t retainedAt=0,historyFrame=0;
+ static thread_local dango::Vec3 retainedEye{};
  static thread_local int cameraLogState=0;
  static thread_local bool wasDebug=false;
  static thread_local std::uint64_t lastSecondaryTrace=0;
@@ -153,24 +154,40 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
  if(fpbDebug!=wasDebug){recorder.reset();cameraLogState=0;wasDebug=fpbDebug;}
  const auto currentViewGeneration=viewcompat::generation.load();
  if(gateGeneration!=requestedGeneration||lastCompatibility!=settings->compatibilityMode||viewGeneration!=currentViewGeneration||lastSettings!=settings){
-  tracking.reset();cameraGap.reset();mainView.reset();alignment.reset();retainedAt=0;
+  tracking.reset();cameraGap.reset();mainView.reset();alignment.reset();retainedAt=0;historyFrame=0;
   gateGeneration=requestedGeneration;viewGeneration=currentViewGeneration;lastCompatibility=settings->compatibilityMode;lastSettings=settings;
  }
  dango::GameCameraFrame measuredFrame{};dango::CameraPose measuredPose{};
  dynamic::Rig measuredRig{};distanceprobe::Sample measured{};
  const bool measuredCamera=ready&&source_camera::sampleDuringDraw(measuredFrame)&&
      measuredFrame.epoch==ctx.camera->epoch&&dango::cameraPose(measuredFrame,measuredPose);
- const ModelProfile* prof=nullptr;
- parts::Selection plan{};
- if(ready)plan=parts::discover(*studio);
+ struct Derived {
+  std::uint64_t revision=0;
+  std::uint32_t header=0;
+  std::shared_ptr<const Settings> settings;
+  parts::Selection parts;
+  dynamic::Rig rig;
+  std::string key;
+  const ModelProfile* profile=nullptr;
+ };
+ static thread_local Derived derived;
+ if(ready&&(derived.revision!=cache.revision()||derived.header!=header||derived.settings!=settings)){
+  derived.revision=cache.revision();derived.header=header;derived.settings=settings;
+  derived.parts=parts::discover(*studio);
+  derived.rig=dynamic::discover(*studio,settings->fallbackEyeHeight);
+  auto name=visual::canonicalModel(studio->name);
+  derived.key=name+"#"+std::to_string(studio->checksum);
+  derived.profile=visual::firstperson::profile(*settings,name,studio->checksum);
+ }
+ const auto* prof=ready?derived.profile:nullptr;
+ const auto& plan=derived.parts;
+ if(ready)measuredRig=derived.rig;
  if(ready&&(gateEpoch!=ctx.camera->epoch||gateHandle!=ctx.handle||gateChecksum!=studio->checksum)){
   gateEpoch=ctx.camera->epoch;gateHandle=ctx.handle;gateChecksum=studio->checksum;
-  tracking.reset();cameraGap.reset();mainView.reset();alignment.reset();retainedAt=0;
+  tracking.reset();cameraGap.reset();mainView.reset();alignment.reset();retainedAt=0;historyFrame=0;
  }
  if(measuredCamera){
-  measuredRig=dynamic::discover(*studio,settings->fallbackEyeHeight);
   measured=distanceprobe::measure(*studio,measuredRig,plan,temporary,measuredPose,localBase.load());
-  prof=visual::firstperson::profile(*settings,visual::canonicalModel(studio->name),studio->checksum);
  }
  const auto wallNow=GetTickCount64();
  // The engine's draw-time matrix may belong to another render pass. Do not
@@ -272,16 +289,24 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
  if(wantDynamic){
   dynamic::Result resolved{};
   int candidateAnchor=-1;
+  const auto realFrame=source_camera::renderBegins.load();
+  const bool trusted=measuredCamera&&observedFirst;
+  const bool advance=trusted&&realFrame!=historyFrame;
   if(measuredCamera){
    ++sameFrameCamera;
    const auto& rig=measuredRig;
+   dynamic::Track scratch;
+   if(!advance)scratch=tracking;
    resolved=dynamic::compute(*studio,rig,temporary,measuredPose,*settings,prof,
-                             ctx.camera->epoch,ctx.handle,measuredFrame.tick,tracking);
+                             ctx.camera->epoch,ctx.handle,measuredFrame.tick,advance?tracking:scratch,&derived.key);
    if(resolved.ok&&rig.anchor>=0&&unsigned(rig.anchor)<studio->count)
     candidateAnchor=rig.anchor;
   }else ++liveCameraRejected;
   const bool candidate=candidateAnchor>=0;
-  const auto choice=alignment.decide(candidate,wallNow);
+  const bool advanceFailure=!measuredCamera&&realFrame!=historyFrame;
+  auto localAlignment=alignment;
+  const auto choice=(advance||advanceFailure)?alignment.decide(candidate,wallNow):localAlignment.decide(candidate,wallNow);
+  if(advance||advanceFailure)historyFrame=realFrame;
   if(choice==viewpolicy::AlignmentStability::Choice::Dynamic&&candidate){
    const auto pivot=dynamic::location(temporary[unsigned(candidateAnchor)]);
    if(dynamic::transform(temporary,studio->count,pivot,resolved.translation,resolved.yawRadians)){
@@ -289,14 +314,14 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
     ++dynamicApplied;dynamicStatus=u8"动态身体已对齐主视角与胸部锚点";
     dynamicSource=resolved.usedBootstrap?"live-pose-bootstrap":resolved.source;
     applied=shift;appliedYaw=resolved.yawRadians;haveApplied=true;
-    retainedTranslation=shift;retainedYaw=resolved.yawRadians;retainedAt=wallNow;
-   }else {alignment.reset();retainedAt=0;}
+    if(advance){retainedTranslation=shift;retainedYaw=resolved.yawRadians;retainedAt=wallNow;retainedEye=measuredPose.eye;}
+   }else if(advance){alignment.reset();retainedAt=0;}
   }else if(choice==viewpolicy::AlignmentStability::Choice::Hold&&
            ready&&retainedAt&&wallNow>=retainedAt&&
            wallNow-retainedAt<=viewpolicy::AlignmentStability::HoldMs&&
-           (measuredCamera||retainedCamera)){
-   const auto rig=measuredCamera?measuredRig:
-                  dynamic::discover(*studio,settings->fallbackEyeHeight);
+           (measuredCamera||retainedCamera)&&
+           (!measuredCamera||dango::length(measuredPose.eye-retainedEye)<=16.f)){
+   const auto& rig=derived.rig;
    if(rig.anchor>=0&&unsigned(rig.anchor)<studio->count){
     const auto pivot=dynamic::location(temporary[unsigned(rig.anchor)]);
     if(dynamic::transform(temporary,studio->count,pivot,retainedTranslation,retainedYaw)){
@@ -317,7 +342,7 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
       u8"动态定位暂时失效：等待稳定或保持原生绘制":
       u8"动态定位持续不可用：稳定使用手动回退";
   }
- }else {tracking.reset();alignment.reset();retainedAt=0;dynamicStatus=u8"动态定位关闭";}
+ }else {tracking.reset();alignment.reset();retainedAt=0;historyFrame=0;dynamicStatus=u8"动态定位关闭";}
  if(!dynamicMoved&&wantOffset&&!deferManual){
   dango::Vec3 manual{};
   if(ready&&math::offset(*ctx.camera,settings->forward,settings->right,settings->up,manual)){
