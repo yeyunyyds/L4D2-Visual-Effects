@@ -35,6 +35,9 @@ int main(){
  Host reduced;reduced.add(b);reduced.freeze();j=nlohmann::json::object();reduced.save(j);check(!j.contains("a")&&j.contains("b")&&reduced.rootItems()=="B");
  Host overlays;Module failing;failing.id="bad-overlay";failing.drawOverlay=[](auto*,auto,auto){throw std::runtime_error("failure");};failing.unavailable=[&](auto){events.push_back("reported");};Module healthy;healthy.id="healthy";healthy.drawOverlay=[&](auto*,auto,auto){events.push_back("drawn");};overlays.add(failing);overlays.add(healthy);overlays.freeze();overlays.drawOverlay(nullptr,1,1);check(events==std::vector<std::string>({"reported","drawn"}));events.clear();overlays.quiesce();overlays.drawOverlay(nullptr,1,1);check(events.empty());
  Host directStop;int drained=0;Module cleanup;cleanup.id="cleanup";cleanup.frame=[&](const auto&){++drained;};cleanup.quiesce=[&]{directStop.frame({});};directStop.add(cleanup);directStop.freeze();directStop.stop();check(drained==1);directStop.frame({});check(drained==1);
+ Host demand;bool run=false,cleanupPending=false;int normalCalls=0;
+ Module dormant;dormant.id="dormant";dormant.needsFrame=[&]{return run||cleanupPending;};dormant.frame=[&](const auto&){++normalCalls;cleanupPending=false;};
+ demand.add(dormant);demand.freeze();demand.frame({});check(normalCalls==0);run=true;demand.frame({});check(normalCalls==1);run=false;cleanupPending=true;demand.frame({});demand.frame({});check(normalCalls==2);
  std::weak_ptr<int> weak;
  {Host lifetime;Module owned;owned.id="owned";auto state=std::make_shared<int>(12);weak=state;owned.stateOwner=state;owned.action=[pointer=state.get()](auto id){return id==unsigned(*pointer);};lifetime.add(std::move(owned));lifetime.freeze();state.reset();check(!weak.expired()&&lifetime.action(12));}
  check(weak.expired());

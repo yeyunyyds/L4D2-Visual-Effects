@@ -230,7 +230,7 @@ inline void __fastcall engineHook(void* self,void*,const DrawState& state,const 
         engineOriginal(self,state,info,bones);return;
     }
     engineCalls.fetch_add(1,std::memory_order_relaxed);
-    if(auto observe=modelObserver.load(std::memory_order_acquire))try{observe(state.header,info.index,info.origin);}catch(...){}
+    if(auto observe=modelObserver.load(std::memory_order_acquire))try{[[maybe_unused]] perf::Scope measure(perf::Metric::EngineObserve);observe(state.header,info.index,info.origin);}catch(...){}
     Context current;
     if(enabled.load())try{current=identify(state,info);}catch(...){rejected.fetch_add(1,std::memory_order_relaxed);}
     if(current.valid)identified.fetch_add(1,std::memory_order_relaxed);
@@ -283,6 +283,7 @@ inline void studioCore(void* self,void*,void* results,const void* info,Matrix3x4
                                   float* flex,float* delayed,const Vec3& origin,int flags) {
     studioCalls.fetch_add(1,std::memory_order_relaxed);
     if(auto observe=studioObserver.load(std::memory_order_acquire))try{
+        [[maybe_unused]] perf::Scope measure(perf::Metric::StudioObserve);
         std::uint32_t header=0,renderable=0;
         if(drawcontext::read(info,0,header)&&drawcontext::read(info,24,renderable))observe(header,renderable,origin);
     }catch(...){}
@@ -318,6 +319,7 @@ inline void __fastcall studioHook(void* self,void*,void* results,const void* inf
     !studioDecorator.load(std::memory_order_acquire)){
   studioOriginal(self,results,info,bones,flex,delayed,origin,flags);return;
  }
+ perf::event(perf::Metric::DrawDispatch);
  drawcontext::Scope drawScope(info);
  auto modifier=poseModifier.load(std::memory_order_acquire);if(!modifier){studioCore(self,nullptr,results,info,bones,flex,delayed,origin,flags);return;}
  if(boneLimit.load()==256)studioCompose<256>(self,results,info,bones,flex,delayed,origin,flags,modifier);else studioCompose<128>(self,results,info,bones,flex,delayed,origin,flags,modifier);

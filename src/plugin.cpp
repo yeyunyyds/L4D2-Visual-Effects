@@ -36,7 +36,9 @@ void onFrame(const dango::GameCameraFrame& frame){
  const bool localNeeded=visual::firstperson::effectiveEnabled()||(visual::freecamera::requested.load()&&visual::freecamera::externalSession.load()&&visual::freecamera::bodyClear.load());
  const int localIndex=localNeeded&&frame.active?visual::localplayer::index():-1;
  source_entities::localRequestedIndex=localIndex>0?unsigned(localIndex):0;
- source_entities::onFrame(frame);modules.frame(frame);visual::features::finishRender();
+ {[[maybe_unused]] visual::perf::Scope measure(visual::perf::Metric::EntityCapture);source_entities::onFrame(frame);}
+ {[[maybe_unused]] visual::perf::Scope measure(visual::perf::Metric::ModuleFrame);modules.frame(frame);}
+ visual::features::finishRender();
  visual::modelpath::apply(modules.needsCompatibility()&&visual::render::compatibility.load());
 }
 std::string buildMenu(std::uintptr_t id){
@@ -81,8 +83,14 @@ class Plugin final:public IL4NPlugin {
  static void diagnostics(){
   std::string previous;ULONGLONG last=0,lastPoll=0;
   bool previousDebug=false;
+#ifdef VISUAL_PERF_DIAGNOSTICS
+  ULONGLONG nextPerf=GetTickCount64()+5000;
+#endif
   while(!visual::lifetime::closing.load()){
-   visual::features::host().tick(GetTickCount64());
+   {[[maybe_unused]] visual::perf::Scope measure(visual::perf::Metric::ModuleTick);visual::features::host().tick(GetTickCount64());}
+#ifdef VISUAL_PERF_DIAGNOSTICS
+   if(GetTickCount64()>=nextPerf){note(visual::perf::report());nextPerf=GetTickCount64()+5000;}
+#endif
    if(saveRequested.exchange(false)){try{dango::hud::Appearance a;{std::lock_guard<std::mutex> l(appearanceMutex);a=appearance;}nlohmann::json j={{"preset",a.preset},{"step",a.step},{"opacity",a.opacity},{"font",a.font},{"x",a.x},{"y",a.y},{"f10",a.f10},{"centerY",a.centerY}};visual::features::host().save(j);visual::logging::writeSettings(j);auto path=visual::diagnostics::path.parent_path()/L"hud.json";auto tmp=path;tmp+=L".tmp";{std::ofstream o(tmp);o<<j.dump(2);o.flush();if(!o)throw std::runtime_error("HUD settings write failed");}if(!MoveFileExW(tmp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))throw std::runtime_error("HUD settings rename failed");saveMessage=u8"菜单设置已保存";note("HUD appearance saved");}catch(const std::exception& e){saveMessage=u8"保存失败，请查看日志";note(e.what());}}
    bool debug=visual::logging::periodicDebugEnabled();
    if(debug){

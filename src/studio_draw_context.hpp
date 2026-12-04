@@ -1,5 +1,6 @@
 #pragma once
 #include "dango/source_entities.hpp"
+#include "perf_metrics.hpp"
 namespace visual::drawcontext {
 // Each nested Studio invocation owns its own stack context. Failed reads are
 // memoized too; the cache never grants identity or pose validation.
@@ -7,7 +8,7 @@ struct Field {
  enum class State { Unread, Valid, Failed };
  State state=State::Unread;std::uint32_t value=0;
  bool read(std::uint32_t address,std::uint32_t& out){
-  if(state==State::Unread)state=source_entities::wire::load(source_entities::reader,address,value)?State::Valid:State::Failed;
+  if(state==State::Unread){[[maybe_unused]] perf::Scope measure(perf::Metric::DrawField);state=source_entities::wire::load(source_entities::reader,address,value)?State::Valid:State::Failed;}
   if(state!=State::Valid)return false;out=value;return true;
  }
 };
@@ -30,6 +31,7 @@ inline bool read(const void* info,unsigned offset,std::uint32_t& out){
 }
 inline std::optional<std::uint32_t> resolveBase(std::uint32_t renderable){
  auto decode=[&]()->std::optional<std::uint32_t>{
+  [[maybe_unused]] perf::Scope measure(perf::Metric::DrawBase);
   std::uint32_t getter=0;
   if(!renderable||!source_entities::method(renderable,0,getter))return {};
   return source_entities::wire::addressGetter(source_entities::reader,getter,renderable);

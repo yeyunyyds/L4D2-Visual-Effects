@@ -77,7 +77,9 @@ inline bool select(std::uint32_t renderable,Context& ctx) noexcept {
  return true;
 }
 template<class Original> inline void draw(const void* info,visual::Matrix3x4* bones,
- const dango::Vec3& origin,int studioFlags,Original&& original) {
+ const dango::Vec3& origin,int studioFlags,Original&& continuation) {
+ perf::Scope measure(perf::Metric::FPB);
+ auto original=[&](visual::Matrix3x4* matrices,const dango::Vec3& position){measure.stop();continuation(matrices,position);};
  std::uint32_t renderable=0,header=0;
  if(!info||!drawcontext::read(info,24,renderable)){
   original(bones,origin);return;
@@ -174,6 +176,7 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
  };
  static thread_local Derived derived;
  if(ready&&(derived.revision!=cache.revision()||derived.header!=header||derived.settings!=settings)){
+  perf::event(perf::Metric::RigMiss);
   derived.revision=cache.revision();derived.header=header;derived.settings=settings;
   derived.parts=parts::discover(*studio);
   derived.rig=dynamic::discover(*studio,settings->fallbackEyeHeight);
