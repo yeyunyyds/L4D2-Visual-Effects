@@ -33,8 +33,8 @@ struct TestLatch {
   if(action==1)return forceAction(tick,e);
   if(returnPending){
    reason=TestReason::Returning;actionSeen=false;
-   const bool near=valid&&action==0&&geo.evidence==Mode::First&&geo.horizontal<=2.5f;
-   if(!near){centered=false;return committed=Mode::Third;}
+   const bool centeredEye=valid&&action==0&&geo.evidence==Mode::First&&geo.horizontal<=2.5f;
+   if(!centeredEye){centered=false;return committed=Mode::Third;}
    if(!centered){centered=true;centerSince=tick;return committed=Mode::Third;}
    if(tick-centerSince<96)return committed=Mode::Third;
    returnPending=false;centered=false;geometry.reset();
