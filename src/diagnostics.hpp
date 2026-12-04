@@ -8,6 +8,12 @@ namespace visual::diagnostics {
 inline std::mutex mutex;
 inline std::filesystem::path path;
 inline std::atomic<bool> writable{false};
+// Extended retention is restricted to the FPB action-camera diagnostic build.
+#ifdef VISUAL_FPB_ACTION_DIAGNOSTIC
+inline constexpr auto rotationBytes=64u*1024u*1024u;
+#else
+inline constexpr auto rotationBytes=4u*1024u*1024u;
+#endif
 inline void write(const std::string& text) noexcept {
     try {
         std::lock_guard<std::mutex> lock(mutex);
@@ -21,7 +27,7 @@ inline void write(const std::string& text) noexcept {
         }
         static ULONGLONG nextSizeCheck=0;auto now=GetTickCount64();
         if(now>=nextSizeCheck){nextSizeCheck=now+1000;std::error_code error;auto bytes=std::filesystem::file_size(path,error);
-            if(!error&&bytes>=4u*1024u*1024u){auto previous=path;previous.replace_filename(L"L4D2Visual.previous.log");
+            if(!error&&bytes>=rotationBytes){auto previous=path;previous.replace_filename(L"L4D2Visual.previous.log");
                 if(!MoveFileExW(path.c_str(),previous.c_str(),MOVEFILE_REPLACE_EXISTING)){writable=false;return;}}
         }
         SYSTEMTIME t{};GetLocalTime(&t);
