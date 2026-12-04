@@ -1,4 +1,5 @@
 #pragma once
+#include "studio_draw_context.hpp"
 #include "entity_transform.hpp"
 #include "dango/source_entities.hpp"
 #include "studio_cache.hpp"
@@ -129,7 +130,7 @@ inline void onFrameWork(const dango::GameCameraFrame& camera,unsigned limit){own
 }
 inline void onFrame(const dango::GameCameraFrame& camera,unsigned limit)noexcept{try{onFrameWork(camera,limit);}catch(...){live=false;for(const auto& t:pending){std::lock_guard<std::mutex> lock(t->state->mutex);restorePose(*t);restoreField(*t);}cleanup();++failures;status="形变初始化失败；已恢复并停止";}}
 
-inline bool studio(std::uint32_t header,std::uint32_t renderable,const Matrix3x4* bones,const dango::Vec3& origin,Matrix3x4* out,unsigned capacity,unsigned& count){if(!live||!bones)return false;std::uint32_t getter=0;if(!source_entities::method(renderable,0,getter))return false;auto base=dango::entitywire::addressGetter(source_entities::reader,getter,renderable);if(!base)return false;auto t=target(reinterpret_cast<void*>(uintptr_t(*base)));if(!t||t->field)return false;
+inline bool studio(std::uint32_t header,std::uint32_t renderable,const Matrix3x4* bones,const dango::Vec3& origin,Matrix3x4* out,unsigned capacity,unsigned& count){if(!live||!bones)return false;auto base=drawcontext::resolveBase(renderable);if(!base)return false;auto t=target(reinterpret_cast<void*>(uintptr_t(*base)));if(!t||t->field)return false;
  static thread_local StudioCache cache;auto pose=cache.find(source_entities::reader,header,t->epoch,nullptr);if(!pose||pose->count>capacity){status="模型无有效Studio骨骼或超过骨骼上限";t->state->reason=u8"无有效Studio骨骼或超出上限";t->state->route=4;return false;}count=unsigned(pose->count);std::array<Matrix3x4,256> input;if(!source_entities::reader.read(std::uint32_t(uintptr_t(bones)),input.data(),count*48))return false;
  {std::lock_guard<std::mutex> l(t->state->mutex);auto& s=*t->state;if(t->build&&s.matrix&&s.after.size()==count){std::uint32_t pointer=0;std::array<Matrix3x4,256> currentPose;if(source_entities::wire::load(source_entities::reader,t->base+0x6c0,pointer)&&pointer==s.matrix&&source_entities::reader.read(pointer,currentPose.data(),count*48)){bool same=true,changed=false;for(unsigned i=0;i<count;++i)if(s.changed[i]){changed=true;if(std::memcmp(&currentPose[i],&s.after[i],48))same=false;}if(same&&changed)return false;}}}
 

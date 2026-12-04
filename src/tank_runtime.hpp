@@ -8,6 +8,8 @@
 #include "menu_format.hpp"
 #include "class_catalog.hpp"
 #include "tank_local.hpp"
+#include "studio_draw_context.hpp"
+#include "first_person_body_patch.hpp"
 #include <mutex>
 namespace visual::tank {
 inline std::atomic<bool> faulted{false};
@@ -28,6 +30,8 @@ inline void observeAnchor(const Record& record,std::uint32_t epoch,const Vec3& o
 struct ObserverIndex {
  std::shared_ptr<const Frame> frame;
  std::map<unsigned,const Record*> byIndex;
+ std::map<std::uint32_t,const Record*> byBase,byRenderable;
+ bool renderablesComplete=false;
 };
 inline auto emptyObserverIndex=std::make_shared<const ObserverIndex>();
 inline std::shared_ptr<const ObserverIndex> observerIndex=emptyObserverIndex;
@@ -35,7 +39,29 @@ inline bool hasObserverTargets(){return !std::atomic_load(&observerIndex)->byInd
 inline void refreshObserverIndex(const std::shared_ptr<const Frame>& frame){
  if(std::atomic_load(&observerIndex)->frame==frame)return;
  auto next=std::make_shared<ObserverIndex>();next->frame=frame;
- for(const auto& r:frame->records)if(tank(r))next->byIndex.emplace(r.index,&r);
+ next->renderablesComplete=source_entities::list&&source_camera::clientModule;
+ const auto object=std::uint32_t(reinterpret_cast<std::uintptr_t>(source_entities::list));
+ const auto entries=std::uint32_t(std::int64_t(object)+source_entities::profile::EntryBaseDelta);
+ const auto image=std::uint32_t(reinterpret_cast<std::uintptr_t>(source_camera::clientModule));
+ using namespace visual::firstperson::branch;
+ for(const auto& r:frame->records)if(tank(r)){
+  next->byIndex.emplace(r.index,&r);
+  source_entities::wire::Entry entry{};
+  if(!source_entities::list||!source_entities::wire::load(source_entities::reader,entries+r.index*sizeof(entry),entry)||!entry.entity||entry.serial!=r.serial){next->renderablesComplete=false;continue;}
+  next->byBase.emplace(entry.entity,&r);
+  std::uint32_t primary=0,secondary=0,col=0;
+  const auto candidate=entry.entity+4;
+  // The profiled C_TerrorPlayer layout is also used by FPB. Verify the
+  // actual object tables and getter before using it to reject other draws.
+  if(!image||r.className!="CTerrorPlayer"||
+     !source_entities::wire::load(source_entities::reader,entry.entity,primary)||primary!=image+PrimaryTableRva||
+     !source_entities::wire::load(source_entities::reader,candidate,secondary)||secondary!=image+RenderableTableRva||
+     !source_entities::wire::load(source_entities::reader,secondary-4,col)||col!=image+RenderableColRva||
+     drawcontext::resolveBase(candidate)!=std::optional<std::uint32_t>{entry.entity}){
+   next->renderablesComplete=false;continue;
+  }
+  next->byRenderable.emplace(candidate,&r);
+ }
  std::atomic_store(&observerIndex,std::shared_ptr<const ObserverIndex>(std::move(next)));
 }
 inline void observeModel(std::uint32_t,int index,const Vec3& origin){
@@ -56,17 +82,34 @@ inline void observeStudio(std::uint32_t,std::uint32_t renderable,const Vec3& ori
  auto camera=std::atomic_load(&source_camera::snapshot);auto frame=std::atomic_load(&source_entities::combatSnapshot);auto now=GetTickCount64();
  if(!camera->active||frame->epoch!=camera->epoch||now<frame->tick||now-frame->tick>250||!source_entities::list)return;
  if(!renderable)return;
- // Cache only the decoded getter result, never a class/serial decision. Models
- // may have arbitrary filenames; identity comes from the matched Tank entity.
- struct CachedBase{std::uint32_t base=0;std::uint64_t tick=0;};static thread_local std::uint32_t cacheEpoch=0;static thread_local std::map<std::uint32_t,CachedBase> bases;
- if(cacheEpoch!=frame->epoch){bases.clear();cacheEpoch=frame->epoch;}auto found=bases.find(renderable);
- if(found==bases.end()||now<found->second.tick||now-found->second.tick>250){std::uint32_t getter=0;std::optional<std::uint32_t> decoded;if(source_entities::method(renderable,0,getter))decoded=source_entities::wire::addressGetter(source_entities::reader,getter,renderable);if(bases.size()>=2048)bases.clear();found=bases.insert_or_assign(renderable,CachedBase{decoded.value_or(0),now}).first;}
- if(!found->second.base)return;
- struct Identity{const Record* record;};static thread_local std::shared_ptr<const Frame> indexed;static thread_local std::map<std::uint32_t,Identity> tanks;
- auto object=std::uint32_t(reinterpret_cast<std::uintptr_t>(source_entities::list));auto entries=std::uint32_t(std::int64_t(object)+source_entities::profile::EntryBaseDelta);
- if(indexed!=frame){indexed=frame;tanks.clear();for(const auto& r:frame->records)if(tank(r)){source_entities::wire::Entry e;if(source_entities::wire::load(source_entities::reader,entries+r.index*sizeof(e),e)&&e.entity&&e.serial==r.serial)tanks[e.entity]={&r};}}
- auto match=tanks.find(found->second.base);if(match==tanks.end())return;auto& r=*match->second.record;source_entities::wire::Entry entry;
- if(source_entities::wire::load(source_entities::reader,entries+r.index*sizeof(entry),entry)&&entry.entity==found->second.base&&entry.serial==r.serial){observeAnchor(r,frame->epoch,origin);}
+ auto targets=std::atomic_load(&observerIndex);
+ if(targets->frame!=frame||targets->byIndex.empty())return;
+ auto hit=targets->byRenderable.find(renderable);
+ const Record* record=hit==targets->byRenderable.end()?nullptr:hit->second;
+ // A complete verified index makes ordinary Studio draws cheap. Preserve
+ // the old decoded-getter path whenever a target layout was not established.
+ if(!record&&targets->renderablesComplete)return;
+ auto base=drawcontext::resolveBase(renderable);
+ if(!base)return;
+ if(!record){
+  auto match=targets->byBase.find(*base);
+  if(match!=targets->byBase.end())record=match->second;
+  else {
+   // A target entry may have become readable since the index was published.
+   for(const auto& pair:targets->byIndex){
+    source_entities::wire::Entry e{};
+    const auto object=std::uint32_t(reinterpret_cast<std::uintptr_t>(source_entities::list));
+    const auto entries=std::uint32_t(std::int64_t(object)+source_entities::profile::EntryBaseDelta);
+    const auto& r=*pair.second;
+    if(source_entities::wire::load(source_entities::reader,entries+r.index*sizeof(e),e)&&e.entity==*base&&e.serial==r.serial){record=&r;break;}
+   }
+  }
+ }
+ if(!record)return;
+ auto object=std::uint32_t(reinterpret_cast<std::uintptr_t>(source_entities::list));
+ auto entries=std::uint32_t(std::int64_t(object)+source_entities::profile::EntryBaseDelta);
+ source_entities::wire::Entry entry{};
+ if(source_entities::wire::load(source_entities::reader,entries+record->index*sizeof(entry),entry)&&entry.entity==*base&&entry.serial==record->serial)observeAnchor(*record,frame->epoch,origin);
 
 }
 inline void onFrame(const dango::GameCameraFrame& camera)try{

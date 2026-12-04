@@ -125,8 +125,7 @@ inline Context identify(const DrawState& state,const ModelInfo& info) {
     if(record->handle!=*handle){identifyReason.store("current entity serial mismatch",std::memory_order_relaxed);return result;}
     // Decode the profiled tiny getters; do not execute entity virtual methods.
     std::uint32_t getter{};
-    if(!method(state.renderable,0,getter)){identifyReason.store("renderable getter unavailable",std::memory_order_relaxed);return result;}
-    auto base=wire::addressGetter(reader,getter,state.renderable);
+    auto base=drawcontext::resolveBase(state.renderable);
     if(!base || *base!=entry.entity){identifyReason.store("renderable getter does not map to entity base",std::memory_order_relaxed);return result;}
     if(!method(net,source_entities::profile::DormantSlot,getter)){identifyReason.store("dormancy getter unavailable",std::memory_order_relaxed);return result;}
     auto dormant=wire::byteGetter(reader,getter,net);
@@ -155,9 +154,9 @@ inline Context identify(const DrawState& state,const ModelInfo& info) {
 // public DrawModelExecute vtable. Match that draw's real renderable to the same
 // serial-checked raw entity entry, then reuse all identify checks.
 inline Context identifyStudio(std::uint32_t header,std::uint32_t renderable) {
-    Context empty;std::uint32_t getter{};
-    if(!header || !renderable || !source_entities::method(renderable,0,getter))return empty;
-    auto base=source_entities::wire::addressGetter(source_entities::reader,getter,renderable);
+    Context empty;
+    if(!header || !renderable)return empty;
+    auto base=drawcontext::resolveBase(renderable);
     if(!base)return empty;
     auto frame=std::atomic_load(&source_entities::snapshot);
     auto object=std::uint32_t(reinterpret_cast<std::uintptr_t>(source_camera::clientModule))+source_entities::profile::Object;
@@ -245,7 +244,7 @@ template<std::size_t Capacity> __declspec(noinline) void studioTargetDraw(
     const Vec3& origin,int flags,Context* target,bool direct) {
     BasicPoseCopy<Capacity> source,copy;
     std::uint32_t header{},renderable{};
-    const auto ptr=std::uint32_t(reinterpret_cast<std::uintptr_t>(info));const StudioPose* studio=nullptr;
+    const StudioPose* studio=nullptr;
     static thread_local StudioCache cache;
     const char* studioFailure="Studio metadata rejected";bool changed=false;
     try {
@@ -284,14 +283,13 @@ inline void studioCore(void* self,void*,void* results,const void* info,Matrix3x4
                                   float* flex,float* delayed,const Vec3& origin,int flags) {
     studioCalls.fetch_add(1,std::memory_order_relaxed);
     if(auto observe=studioObserver.load(std::memory_order_acquire))try{
-        auto address=std::uint32_t(reinterpret_cast<std::uintptr_t>(info));std::uint32_t header=0,renderable=0;
+        std::uint32_t header=0,renderable=0;
         if(drawcontext::read(info,0,header)&&drawcontext::read(info,24,renderable))observe(header,renderable,origin);
     }catch(...){}
 
     if(!enabled.load()){studioPass(self,results,info,bones,flex,delayed,origin,flags);return;}
     Context fallback;Context* target=context;bool direct=false;
     std::uint32_t header{},renderable{};
-    auto ptr=std::uint32_t(reinterpret_cast<std::uintptr_t>(info));
     try {
         if((!target || !target->valid) &&
            drawcontext::read(info,0,header) &&
@@ -308,7 +306,7 @@ inline void studioCore(void* self,void*,void* results,const void* info,Matrix3x4
 }
 
 template<unsigned Capacity> __declspec(noinline) void studioCompose(void* self,void* results,const void* info,Matrix3x4* bones,float* flex,float* delayed,const Vec3& origin,int flags,PoseModifier modifier){
- BasicPoseCopy<Capacity> copy;std::uint32_t header=0,renderable=0;unsigned count=0;auto at=std::uint32_t(uintptr_t(info));
+ BasicPoseCopy<Capacity> copy;std::uint32_t header=0,renderable=0;unsigned count=0;
  try {if(drawcontext::read(info,0,header)&&drawcontext::read(info,24,renderable)&&modifier(header,renderable,bones,origin,copy.bones.data(),Capacity,count)&&count&&count<=Capacity)bones=copy.bones.data();}catch(...){poseReason="Entity transform rejected; native pose retained";}
  studioCore(self,nullptr,results,info,bones,flex,delayed,origin,flags);
 }
