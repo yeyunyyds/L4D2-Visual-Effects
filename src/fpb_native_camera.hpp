@@ -4,6 +4,7 @@
 // on the existing game render thread, and only after dependency checks.
 #include "first_person_body_patch.hpp"
 #include "module_verification.hpp"
+#include "fpb_input_trust.hpp"
 #include "dango/source_entities.hpp"
 #include <array>
 #include <atomic>
@@ -41,7 +42,7 @@ inline bool playerCameraCode(std::uint32_t image,std::uint32_t entity) {
 
 struct Profile {
  std::uint32_t image=0;
- bool input=false,player=false;
+ bool input=false,player=false; // input = SHA-matched layout, not live query authority
 };
 // Game thread initializes the profile; draw threads only consume its
 // published image and capability bits. Live identity is checked separately.
@@ -56,10 +57,12 @@ inline Profile profile(std::uint32_t entity,bool initialize) noexcept {
   return {image,(bits&1)!=0,(bits&2)!=0};
  }
  if(!initialize||!entity||!visual::verifiedModuleFile(module,"4d01ed9fb856d57ce549b8587c386f361083ee581b001295fac0eff4c835d52d"))return {};
- const bool input=inputCode(image),player=playerCameraCode(image,entity);
+ // The disk signature establishes the historical object layout. Live
+ // query code/target must be checked separately on every authoritative read.
+ const bool player=playerCameraCode(image,entity);
  // A bad live player vtable must not permanently poison the image cache.
- if(player){profileBits.store(unsigned(input)|2u,std::memory_order_release);profileImage.store(image,std::memory_order_release);}
- return {image,input,player};
+ if(player){profileBits.store(3u,std::memory_order_release);profileImage.store(image,std::memory_order_release);}
+ return {image,true,player};
 }
 struct Player {
  int external=-1,viewEntityLive=-1;
@@ -88,7 +91,8 @@ inline Player readPlayer(Profile p,std::uint32_t entity) noexcept {
  return out;
 }
 struct Input {
- int result=-1,slot0=-1,slot1=-1,activeSlot=-1;
+ int result=-1,slot0=-1,slot1=-1,activeSlot=-1,rawConsensus=-1;
+ inputtrust::QueryState queryState=inputtrust::QueryState::Invalid;
  unsigned checks=0;
  std::uint32_t object=0,vt=0,col=0,query=0;
  const char* reason="profile";
@@ -176,12 +180,10 @@ inline Input readInput(Profile p,bool callNative) noexcept {
     (out.col==p.image+0x69b3d0||out.col==p.image+0x6918e8);
  // A relocated instance must have the exact original table and RTTI.
  // A cloned table is accepted only for the known static object, and only
- // if it retains the exact original RTTI and query. Never trust a new type.
+ // if it retains the exact original RTTI. Query identity is checked
+ // separately and never authorizes a new type or a third-party call.
  if(!originalCol||(!fixedObject&&!originalTable))return out;
- out.checks|=8;out.reason="query";
- if(!load(r,out.vt+0x78,out.query)||out.query!=p.image+0x12e0c0||
-    !source_camera::executable(reinterpret_cast<void*>(std::uintptr_t(out.query))))return out;
- out.checks|=16;out.reason="slot-read";
+ out.checks|=8;out.reason="slot-read";
  for(unsigned slot=0;slot<2;++slot){
   const auto base=out.object+slot*0xcc;
   std::uint8_t value=0;
@@ -189,7 +191,21 @@ inline Input readInput(Profile p,bool callNative) noexcept {
   for(unsigned axis=0;axis<3;++axis){float v=0;
    if(load(r,base+0xb4+axis*4,v)&&std::isfinite(v)&&std::abs(v)<100000.f)out.offsets[slot*3+axis]=v;}
  }
- if(out.slot0==0&&out.slot1==0){out.result=0;out.reason="both-zero";return out;}
+ out.rawConsensus=inputtrust::consensus(out.slot0,out.slot1);
+ // Observe the slot only AFTER reading verified layout data. Unknown
+ // replacement targets are never executed, inspected or followed.
+ const bool queryRead=load(r,out.vt+0x78,out.query)&&out.query!=0;
+ const bool originalTarget=queryRead&&out.query==p.image+0x12e0c0;
+ const bool executable=originalTarget&&source_camera::executable(reinterpret_cast<void*>(std::uintptr_t(out.query)));
+ const bool originalCode=executable&&inputCode(p.image);
+ out.queryState=inputtrust::classify(true,queryRead,originalTarget,executable,originalCode);
+ if(queryRead)out.checks|=4096;
+ if(originalCode)out.checks|=8192;
+ if(!inputtrust::authoritative(out.queryState)){
+  out.reason=inputtrust::label(out.queryState);return out;
+ }
+ out.checks|=16;
+ if(out.rawConsensus==0){out.result=inputtrust::trusted(out.queryState,0);out.reason="both-zero";return out;}
  if(out.slot0<0||out.slot1<0)return out;
  out.reason="query-not-called";
  if(!callNative)return out;
@@ -198,25 +214,33 @@ inline Input readInput(Profile p,bool callNative) noexcept {
  if(slot<0){out.reason="split-tls";return out;}
  out.activeSlot=equal?-1:slot;out.checks|=256;
  if((slot?out.slot1:out.slot0)==0){out.result=0;out.reason="active-slot-zero";return out;}
- if(!inputCode(p.image)){out.reason="query-code-changed";return out;}
  if(!guardReady(p.image)){out.reason="mode-guard";return out;}
  out.checks|=128;
+ // Do not bypass a replacement installed after the initial validation.
+ std::uint32_t liveObject=0,liveTable=0,liveQuery=0;
+ if(!load(r,p.image+0x6e2f04,liveObject)||liveObject!=out.object||
+    !load(r,out.object,liveTable)||liveTable!=out.vt||
+    !load(r,out.vt+0x78,liveQuery)||liveQuery!=out.query||!inputCode(p.image)){
+  out.reason="query-changed-before-call";out.queryState=inputtrust::QueryState::Unavailable;return out;
+ }
  // Explicit validated slot only. The game itself evaluates its mode guard;
  // never enter the allocating native split-slot query with -1.
  using Query=int(__thiscall*)(void*,int);
  auto value=reinterpret_cast<Query>(std::uintptr_t(out.query))(reinterpret_cast<void*>(std::uintptr_t(out.object)),slot);
- if(value==0||value==1){out.result=value;out.reason=equal?"native-equal-slots":"native-active-slot";out.checks|=512;}
+ if(value==0||value==1){out.result=inputtrust::trusted(out.queryState,value);out.reason=equal?"native-equal-slots":"native-active-slot";out.checks|=512;}
  else out.reason="query-value";
  return out;
 }
 inline std::atomic<int> decisionInput{-1},decisionPlayer{-1},decisionActiveSlot{-1};
+inline std::atomic<inputtrust::QueryState> decisionQueryState{inputtrust::QueryState::Invalid};
+inline std::atomic<int> decisionRaw{-1};
 inline std::atomic<unsigned> decisionChecks{0};
 inline std::atomic<const char*> decisionInputReason{"not-sampled"};
-inline void resetDecision() noexcept {decisionInput=-1;decisionPlayer=-1;decisionActiveSlot=-1;decisionChecks=0;decisionInputReason="not-sampled";}
+inline void resetDecision() noexcept {decisionInput=-1;decisionPlayer=-1;decisionActiveSlot=-1;decisionChecks=0;decisionRaw=-1;decisionQueryState=inputtrust::QueryState::Invalid;decisionInputReason="not-sampled";}
 struct Decision {int input=-1,player=-1;};
 inline Decision sample(std::uint32_t entity,bool callNative=true) noexcept {
  auto p=profile(entity,true);auto i=readInput(p,callNative);auto player=readPlayer(p,entity);
- decisionInput=i.result;decisionPlayer=player.external;decisionInputReason=i.reason;decisionChecks=i.checks;decisionActiveSlot=i.activeSlot;
+ decisionInput=i.result;decisionPlayer=player.external;decisionInputReason=i.reason;decisionChecks=i.checks;decisionActiveSlot=i.activeSlot;decisionRaw=i.rawConsensus;decisionQueryState=i.queryState;
  return {i.result,player.external};
 }
 } // namespace visual::firstperson::nativecamera

@@ -4,6 +4,8 @@
 #include "first_person_body_effects.hpp"
 #include "first_person_native_probe_policy.hpp"
 #include "fpb_native_camera.hpp"
+#include "fpb_shadow_view_policy.hpp"
+#include <filesystem>
 #include "plugin_lifetime.hpp"
 #include <array>
 #include <mutex>
@@ -18,16 +20,16 @@ inline constexpr const char* names[fieldCount]={
 struct Schema {
  std::uint32_t epoch=0,handle=0xffffffffu,base=0,image=0;
  std::uint64_t generation=0;
- bool nativeSignature=false,inputSignature=false,forceSignature=false,playerCameraSignature=false,renderStackSignature=false;
+ bool nativeSignature=false,inputSignature=false,inputLayout=false,forceSignature=false,playerCameraSignature=false,renderStackSignature=false;
  std::uint32_t engineImage=0;
  std::array<int,fieldCount> offsets{},types{};
 };
 inline std::shared_ptr<const Schema> schema;
-struct Row {char text[2048]{};};
+struct Row {char text[3072]{};};
 inline std::array<Row,4096> queue;
 inline std::mutex queueMutex;
 inline unsigned used=0;
-inline std::atomic<unsigned> dropped{0};
+inline std::atomic<unsigned> dropped{0},truncated{0};
 inline void enqueue(const Row& row) noexcept {
  if(!queueMutex.try_lock()){++dropped;return;}
  if(used<queue.size())queue[used++]=row;else ++dropped;
@@ -42,6 +44,7 @@ inline void flush(bool final) noexcept {try{
  for(const auto& r:out){batch+=r.text;batch+='\n';if(batch.size()>24000){source_camera::log(batch);batch.clear();}}
  if(!batch.empty())source_camera::log(batch);
  auto lost=dropped.exchange(0);if(lost)source_camera::log("FPB_ACTION overflow="+std::to_string(lost));
+ auto cut=truncated.exchange(0);if(cut)source_camera::log("FPB_ACTION truncated="+std::to_string(cut));
  }catch(...){}}
 inline std::string hex(const std::uint8_t* p,std::size_t n){
  static constexpr char digits[]="0123456789abcdef";std::string out;out.reserve(n*2);
@@ -165,6 +168,7 @@ inline void refresh(const dango::GameCameraFrame& f){
  auto module=source_camera::clientModule;
  bool verified=module&&GetModuleHandleW(L"client.dll")==module&&visual::verifiedModuleFile(module,"4d01ed9fb856d57ce549b8587c386f361083ee581b001295fac0eff4c835d52d");
  if(verified){
+  next->inputLayout=true;
   next->inputSignature=nativecamera::inputCode(image);
   next->playerCameraSignature=nativecamera::playerCameraCode(image,next->base);
   dump(image,0x25cc70,78,"player-external-camera-predicate");
@@ -174,7 +178,7 @@ inline void refresh(const dango::GameCameraFrame& f){
   dump(image,0x25b984,24,"ledge-netprop-registration");
   next->forceSignature=forceField(rootTable,image)&&clockCode(image);
   if(next->forceSignature){next->offsets[3]=0x25fc;next->types[3]=1;}
-  dump(image,0x12e0c0,66,"input-thirdperson-query");
+  if(next->inputSignature)dump(image,0x12e0c0,66,"input-thirdperson-query");
   dump(image,0x12de30,97,"input-to-thirdperson");
   dump(image,0x12dea0,19,"input-to-firstperson");
   dump(image,0x1314e0,45,"input-split-slot");
@@ -205,7 +209,7 @@ inline void refresh(const dango::GameCameraFrame& f){
    dump(image,method-image,192,"checked-getter-predicate");
  }
  std::string desc="FPB_ACTION_SCHEMA nativeSignature="+std::to_string(next->nativeSignature)+" epoch="+std::to_string(next->epoch)+" handle="+std::to_string(next->handle);
- desc+=" inputSignature="+std::to_string(next->inputSignature)+" forceSignature="+std::to_string(next->forceSignature)+" playerCameraSignature="+std::to_string(next->playerCameraSignature)+" renderStackSignature="+std::to_string(next->renderStackSignature);
+ desc+=" inputLayout="+std::to_string(next->inputLayout)+" inputSignature="+std::to_string(next->inputSignature)+" forceSignature="+std::to_string(next->forceSignature)+" playerCameraSignature="+std::to_string(next->playerCameraSignature)+" renderStackSignature="+std::to_string(next->renderStackSignature);
  for(unsigned i=0;i<fieldCount;++i)desc+=" "+std::string(names[i])+"="+std::to_string(next->offsets[i])+"/"+std::to_string(next->types[i]);
  source_camera::log(desc);
  std::atomic_store(&schema,std::shared_ptr<const Schema>(next));
@@ -222,6 +226,8 @@ inline float asFloat(std::uint32_t value,bool ok){
 struct CameraCandidates {
  unsigned inputChecks=0;std::uint32_t inputObject=0,inputVtable=0,inputCol=0,inputQuery=0;
  const char* inputReason="profile";
+ inputtrust::QueryState queryState=inputtrust::QueryState::Invalid;
+ int inputRaw=-1;
  int inputResult=-1,input0=-1,input1=-1,forceActive=-1,playerExternal=-1,viewEntityLive=-1,ledge=-1,incap=-1;
  std::uint32_t viewEntity=0xffffffffu,tongueOwner=0xffffffffu,pummelAttacker=0xffffffffu,carryAttacker=0xffffffffu,pounceAttacker=0xffffffffu,jockeyAttacker=0xffffffffu;
  float distance=std::numeric_limits<float>::quiet_NaN();
@@ -234,15 +240,16 @@ inline CameraCandidates cameraCandidates(const Schema& s,float force) noexcept {
  CameraCandidates out;auto& r=source_entities::reader;using source_entities::wire::load;
  if(!s.image||GetModuleHandleW(L"client.dll")!=source_camera::clientModule||
     std::uint32_t(std::uintptr_t(source_camera::clientModule))!=s.image)return out;
- if(s.inputSignature){
-  auto input=nativecamera::readInput({s.image,s.inputSignature,s.playerCameraSignature},false);
+ if(s.inputLayout){
+  auto input=nativecamera::readInput({s.image,s.inputLayout,s.playerCameraSignature},false);
   out.input0=input.slot0;out.input1=input.slot1;out.offsets=input.offsets;
   out.inputChecks=input.checks;out.inputObject=input.object;out.inputVtable=input.vt;
   out.inputCol=input.col;out.inputQuery=input.query;out.inputReason=input.reason;out.inputResult=input.result;
+  out.queryState=input.queryState;out.inputRaw=input.rawConsensus;
  }
  if(s.playerCameraSignature){
   std::uint32_t vt=0,query=0;
-  const auto player=nativecamera::readPlayer({s.image,s.inputSignature,s.playerCameraSignature},s.base);
+  const auto player=nativecamera::readPlayer({s.image,s.inputLayout,s.playerCameraSignature},s.base);
   out.distance=player.distance;out.viewEntity=player.viewEntity;out.viewEntityLive=player.viewEntityLive;out.playerExternal=player.external;
   if(load(r,s.base,vt)&&vt==s.image+branch::PrimaryTableRva&&
      load(r,vt+0x3ec,query)&&query==s.image+0x25cc70){
@@ -265,6 +272,41 @@ inline CameraCandidates cameraCandidates(const Schema& s,float force) noexcept {
  }
  return out;
 }
+// Module/address attribution is metadata only, on the post-render thread.
+// No replacement code bytes, disassembly, jump traversal or unknown calls.
+inline void reportQuery(const Schema& s,const CameraCandidates& c) noexcept {try{
+ static std::uint32_t image=0,query=0;
+ static auto previous=inputtrust::QueryState::Invalid;
+ static bool seen=false;
+ if(seen&&image==s.image&&query==c.inputQuery&&previous==c.queryState)return;
+ std::string name="unknown";
+ std::uint32_t moduleBase=0;
+ MEMORY_BASIC_INFORMATION region{};
+ if(c.inputQuery){
+  auto address=reinterpret_cast<void*>(std::uintptr_t(c.inputQuery));
+  VirtualQuery(address,&region,sizeof(region));
+  HMODULE owner{};
+  if(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+       reinterpret_cast<LPCWSTR>(address),&owner)&&owner){
+   moduleBase=std::uint32_t(std::uintptr_t(owner));
+   wchar_t path[1024]{};
+   auto size=GetModuleFileNameW(owner,path,1024);
+   if(size&&size<1024)name=std::filesystem::path(path).filename().u8string();
+  }
+ }
+ char line[768]{};
+ std::snprintf(line,sizeof(line),
+  "FPB_INPUT_QUERY epoch=%u frame=%llu state=%s target=0x%x owner=\"%s\" moduleBase=0x%x moduleRva=0x%x regionType=0x%x regionState=0x%x protect=0x%x",
+  unsigned(s.epoch),static_cast<unsigned long long>(source_camera::renderBegins.load()),inputtrust::label(c.queryState),
+  unsigned(c.inputQuery),name.c_str(),unsigned(moduleBase),unsigned(moduleBase&&c.inputQuery>=moduleBase?c.inputQuery-moduleBase:0),
+  unsigned(region.Type),unsigned(region.State),unsigned(region.Protect));
+ source_camera::log(line);
+ image=s.image;query=c.inputQuery;previous=c.queryState;seen=true;
+ }catch(...){}}
+inline shadowview::Policy shadowPolicy;
+inline std::uint32_t shadowEpoch=0,shadowHandle=0xffffffffu,shadowBase=0;
+inline std::uint64_t shadowLastFrame=~std::uint64_t{0};
+inline void resetShadow() noexcept {shadowPolicy.reset();shadowEpoch=0;shadowHandle=0xffffffffu;shadowBase=0;shadowLastFrame=~std::uint64_t{0};}
 inline void sample(const Schema& s,const char* stage,const dango::GameCameraFrame* frame,int flags,int modified) noexcept {
  if(!identity(s))return;
  std::array<std::uint32_t,fieldCount> v{};std::array<bool,fieldCount> ok{};unsigned valid=0;
@@ -301,10 +343,41 @@ inline void sample(const Schema& s,const char* stage,const dango::GameCameraFram
  const int candidateC=originalWouldDraw;
  const auto candidates=cameraCandidates(s,force);
  auto cfg=std::atomic_load(&options);
+ // Advance shadow latches exactly once per real post frame. Pre and Studio
+ // retain all live observations, but cannot advance or publish a shadow mode.
+ // A is the actual Native commit only when that policy ran for this frame.
+ const char* shadowA="not-sampled";
+ const char* shadowB="not-sampled";
+ const char* shadowC="not-sampled";
+ const char* shadowD="not-sampled";
+ const char* bReason="not-sampled";const char* cReason="not-sampled";const char* dReason="not-sampled";
+ int shadowRaw=-1,shadowGuarded=-1;
+ const auto frameNumber=source_camera::renderBegins.load();
+ const bool postStage=std::strcmp(stage,"post")==0;
+ if(postStage){
+  reportQuery(s,candidates);
+  if(cameraTransition.previous||!effectiveEnabled()||!frame||!frame->active){resetShadow();}
+  else{
+   if(shadowEpoch!=s.epoch||shadowHandle!=s.handle||shadowBase!=s.base){
+    resetShadow();shadowEpoch=s.epoch;shadowHandle=s.handle;shadowBase=s.base;
+   }
+   if(shadowLastFrame!=frameNumber){
+    shadowLastFrame=frameNumber;
+    const auto r=shadowPolicy.update(action,shoulder?int(*shoulder):-1,candidates.inputRaw,
+      candidates.playerExternal,independent,camera,camera&&origin.has_value(),frame->tick,s.epoch);
+    shadowRaw=r.raw;shadowGuarded=r.guarded;
+    shadowB=viewcompat::label(r.b);shadowC=viewcompat::label(r.c);shadowD=viewcompat::label(r.d);
+    bReason=viewcompat::nativeLabel(r.bReason);cReason=viewcompat::nativeLabel(r.cReason);dReason=viewcompat::testLabel(r.dReason);
+    if(cfg->compatibilityMode==CompatibilityMode::Native&&frameCompatibility.load()==CompatibilityMode::Native&&localTick.load()==frame->tick)
+     shadowA=viewcompat::label(viewcompat::mode.load());
+   }
+  }
+ }
  Row row{};
- std::snprintf(row.text,sizeof(row.text),
- "FPB_ACTION stage=%s frame=%llu tick=%llu epoch=%u handle=%u compat=%s plan=%d committed=%s native=%d jz=%d flags=0x%x modified=%d cam=%d shoulder=%d geo=%s xy=%.2f z=%.2f eye=%.2f/%.2f/%.2f valid=0x%x actionRaw=0x%x action=%d owner=0x%x target=0x%x forceView=%.5f progressStart=%.5f progressDurationRaw=0x%x simTime=%.5f tickBaseRaw=0x%x observerRaw=0x%x observerTarget=0x%x drawPlayerRaw=0x%x thirdRaw=0x%x gateRaw=%d checkedPredicate=%d originalWouldDraw=%d candA=%d candB=%d candBSource=force-vs-sim-unverified candC=%d geoIndependent=%s testReason=%s testAction=%d inputSlot0=%d inputSlot1=%d inputOffset0=%.3f/%.3f/%.3f inputOffset1=%.3f/%.3f/%.3f forceClock=%.5f forceVsClock=%d playerExternal=%d nativeDistance=%.5f nativeOffset=%.3f/%.3f/%.3f viewEntity=0x%x viewEntityLive=%d eyeOffset=%.3f/%.3f/%.3f ledge=%d incap=%d tongueOwner=0x%x pummelAttacker=0x%x carryAttacker=0x%x pounceAttacker=0x%x jockeyAttacker=0x%x renderViewDepth=%d inputRead=%d inputChecks=0x%x inputReason=%s inputObject=0x%x inputVtable=0x%x inputCol=0x%x inputQuery=0x%x decisionInput=%d decisionPlayer=%d decisionInputReason=%s nativeReason=%s guessActionBlocked=%d decisionChecks=0x%x decisionActiveSlot=%d",
- stage,static_cast<unsigned long long>(source_camera::renderBegins.load()),static_cast<unsigned long long>(GetTickCount64()),unsigned(s.epoch),unsigned(s.handle),compatibilityLabel(cfg->compatibilityMode),int(frameDrawPath.load()),viewcompat::label(viewcompat::mode.load()),int(native::active.load()),jz,unsigned(flags),modified,int(camera),shoulder?int(*shoulder):-1,viewcompat::label(geo.evidence),double(geo.horizontal),double(geo.eyeHeight),double(pose.eye.x),double(pose.eye.y),double(pose.eye.z),valid,unsigned(v[0]),action,unsigned(v[2]),unsigned(v[1]),double(asFloat(v[3],ok[3]&&s.types[3]==1)),double(asFloat(v[4],ok[4]&&s.types[4]==1)),unsigned(v[5]),double(asFloat(v[6],ok[6])),unsigned(v[7]),unsigned(v[8]),unsigned(v[9]),unsigned(v[10]),unsigned(v[11]),rawGate,predicate,originalWouldDraw,candidateA,candidateB,candidateC,viewcompat::label(independent.evidence),viewcompat::testLabel(viewcompat::testReason.load()),viewcompat::testAction.load(),candidates.input0,candidates.input1,double(candidates.offsets[0]),double(candidates.offsets[1]),double(candidates.offsets[2]),double(candidates.offsets[3]),double(candidates.offsets[4]),double(candidates.offsets[5]),double(candidates.clock),candidates.forceActive,candidates.playerExternal,double(candidates.distance),double(candidates.playerOffset[0]),double(candidates.playerOffset[1]),double(candidates.playerOffset[2]),unsigned(candidates.viewEntity),candidates.viewEntityLive,double(candidates.eyeOffset[0]),double(candidates.eyeOffset[1]),double(candidates.eyeOffset[2]),candidates.ledge,candidates.incap,unsigned(candidates.tongueOwner),unsigned(candidates.pummelAttacker),unsigned(candidates.carryAttacker),unsigned(candidates.pounceAttacker),unsigned(candidates.jockeyAttacker),engineStackDepth(s),candidates.inputResult,candidates.inputChecks,candidates.inputReason,unsigned(candidates.inputObject),unsigned(candidates.inputVtable),unsigned(candidates.inputCol),unsigned(candidates.inputQuery),nativecamera::decisionInput.load(),nativecamera::decisionPlayer.load(),nativecamera::decisionInputReason.load(),viewcompat::nativeLabel(viewcompat::nativeReason.load()),int(viewcompat::guessActionBlocked.load()),nativecamera::decisionChecks.load(),nativecamera::decisionActiveSlot.load());
+ const int written=std::snprintf(row.text,sizeof(row.text),
+ "FPB_ACTION stage=%s frame=%llu tick=%llu epoch=%u handle=%u compat=%s plan=%d committed=%s native=%d jz=%d flags=0x%x modified=%d cam=%d shoulder=%d geo=%s xy=%.2f z=%.2f eye=%.2f/%.2f/%.2f valid=0x%x actionRaw=0x%x action=%d owner=0x%x target=0x%x forceView=%.5f progressStart=%.5f progressDurationRaw=0x%x simTime=%.5f tickBaseRaw=0x%x observerRaw=0x%x observerTarget=0x%x drawPlayerRaw=0x%x thirdRaw=0x%x gateRaw=%d checkedPredicate=%d originalWouldDraw=%d candA=%d candB=%d candBSource=force-vs-sim-unverified candC=%d geoIndependent=%s testReason=%s testAction=%d inputSlot0=%d inputSlot1=%d inputOffset0=%.3f/%.3f/%.3f inputOffset1=%.3f/%.3f/%.3f forceClock=%.5f forceVsClock=%d playerExternal=%d nativeDistance=%.5f nativeOffset=%.3f/%.3f/%.3f viewEntity=0x%x viewEntityLive=%d eyeOffset=%.3f/%.3f/%.3f ledge=%d incap=%d tongueOwner=0x%x pummelAttacker=0x%x carryAttacker=0x%x pounceAttacker=0x%x jockeyAttacker=0x%x renderViewDepth=%d inputRead=%d inputChecks=0x%x inputReason=%s inputObject=0x%x inputVtable=0x%x inputCol=0x%x inputQuery=0x%x decisionInput=%d decisionPlayer=%d decisionInputReason=%s nativeReason=%s guessActionBlocked=%d decisionChecks=0x%x decisionActiveSlot=%d inputRawConsensus=%d inputQueryState=%s decisionRaw=%d decisionQueryState=%s shadowA=%s shadowB=%s shadowC=%s shadowD=%s shadowBReason=%s shadowCReason=%s shadowDReason=%s shadowRaw=%d shadowGuarded=%d",
+ stage,static_cast<unsigned long long>(source_camera::renderBegins.load()),static_cast<unsigned long long>(GetTickCount64()),unsigned(s.epoch),unsigned(s.handle),compatibilityLabel(cfg->compatibilityMode),int(frameDrawPath.load()),viewcompat::label(viewcompat::mode.load()),int(native::active.load()),jz,unsigned(flags),modified,int(camera),shoulder?int(*shoulder):-1,viewcompat::label(geo.evidence),double(geo.horizontal),double(geo.eyeHeight),double(pose.eye.x),double(pose.eye.y),double(pose.eye.z),valid,unsigned(v[0]),action,unsigned(v[2]),unsigned(v[1]),double(asFloat(v[3],ok[3]&&s.types[3]==1)),double(asFloat(v[4],ok[4]&&s.types[4]==1)),unsigned(v[5]),double(asFloat(v[6],ok[6])),unsigned(v[7]),unsigned(v[8]),unsigned(v[9]),unsigned(v[10]),unsigned(v[11]),rawGate,predicate,originalWouldDraw,candidateA,candidateB,candidateC,viewcompat::label(independent.evidence),viewcompat::testLabel(viewcompat::testReason.load()),viewcompat::testAction.load(),candidates.input0,candidates.input1,double(candidates.offsets[0]),double(candidates.offsets[1]),double(candidates.offsets[2]),double(candidates.offsets[3]),double(candidates.offsets[4]),double(candidates.offsets[5]),double(candidates.clock),candidates.forceActive,candidates.playerExternal,double(candidates.distance),double(candidates.playerOffset[0]),double(candidates.playerOffset[1]),double(candidates.playerOffset[2]),unsigned(candidates.viewEntity),candidates.viewEntityLive,double(candidates.eyeOffset[0]),double(candidates.eyeOffset[1]),double(candidates.eyeOffset[2]),candidates.ledge,candidates.incap,unsigned(candidates.tongueOwner),unsigned(candidates.pummelAttacker),unsigned(candidates.carryAttacker),unsigned(candidates.pounceAttacker),unsigned(candidates.jockeyAttacker),engineStackDepth(s),candidates.inputResult,candidates.inputChecks,candidates.inputReason,unsigned(candidates.inputObject),unsigned(candidates.inputVtable),unsigned(candidates.inputCol),unsigned(candidates.inputQuery),nativecamera::decisionInput.load(),nativecamera::decisionPlayer.load(),nativecamera::decisionInputReason.load(),viewcompat::nativeLabel(viewcompat::nativeReason.load()),int(viewcompat::guessActionBlocked.load()),nativecamera::decisionChecks.load(),nativecamera::decisionActiveSlot.load(),candidates.inputRaw,inputtrust::label(candidates.queryState),nativecamera::decisionRaw.load(),inputtrust::label(nativecamera::decisionQueryState.load()),shadowA,shadowB,shadowC,shadowD,bReason,cReason,dReason,shadowRaw,shadowGuarded);
+ if(written<0||std::size_t(written)>=sizeof(row.text)){++truncated;return;}
  enqueue(row);
 }
 inline void pre() noexcept {try{
@@ -312,7 +385,7 @@ inline void pre() noexcept {try{
  auto s=std::atomic_load(&schema);if(s)sample(*s,"pre-prev-matrix",std::atomic_load(&source_camera::snapshot).get(),0,-1);
  }catch(...){}}
 inline void post(const dango::GameCameraFrame& f) noexcept {try{
- refresh(f);auto s=std::atomic_load(&schema);if(s&&f.active)sample(*s,"post",&f,0,-1);
+ refresh(f);auto s=std::atomic_load(&schema);if(s&&f.active&&identity(*s))sample(*s,"post",&f,0,-1);else resetShadow();
  }catch(...){}}
 inline void draw(const void* info,int flags,bool modified) noexcept {try{
  auto s=std::atomic_load(&schema);if(!s||!info)return;
