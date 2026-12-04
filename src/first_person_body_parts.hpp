@@ -49,12 +49,12 @@ inline bool descendant(const std::vector<int>& parents,unsigned index,int root) 
  }
  return false; // malformed or cyclic hierarchy
 }
-inline Selection discover(const StudioPose& studio){
+inline Selection discover(const StudioPose& studio,bool needHead=true,bool headBranches=true,bool armBranches=true){
  Selection s;
  const auto count=studio.count;
  if(!count||count>MaxBones||studio.parents.size()!=count||studio.boneNames.size()!=count)return s;
  // Require head to be a child of an actual neck, not an arbitrary mesh name.
- for(unsigned i=0;i<count;++i){
+ if(needHead||headBranches)for(unsigned i=0;i<count;++i){
   if(!headName(studio.boneNames[i]))continue;
   int parent=studio.parents[i];
   for(unsigned depth=0;parent>=0&&depth<count;++depth){
@@ -66,14 +66,14 @@ inline Selection discover(const StudioPose& studio){
   }
   if(s.head>=0)break;
  }
- for(unsigned i=0;i<count;++i){
+ if(armBranches)for(unsigned i=0;i<count;++i){
   if(!upperArmName(studio.boneNames[i])||studio.parents[i]<0)continue;
   const int which=side(studio.boneNames[i]);
   if(which==1&&s.leftArm<0)s.leftArm=int(i);
   if(which==2&&s.rightArm<0)s.rightArm=int(i);
  }
- for(unsigned i=0;i<count;++i){
-  if(s.head>=0&&descendant(studio.parents,i,s.head))s.headBones.push_back(i);
+ if(headBranches||armBranches)for(unsigned i=0;i<count;++i){
+  if(headBranches&&s.head>=0&&descendant(studio.parents,i,s.head))s.headBones.push_back(i);
   if(s.leftArm>=0&&descendant(studio.parents,i,s.leftArm))s.leftBones.push_back(i);
   if(s.rightArm>=0&&descendant(studio.parents,i,s.rightArm))s.rightBones.push_back(i);
  }

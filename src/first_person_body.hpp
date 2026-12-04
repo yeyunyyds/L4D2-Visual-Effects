@@ -78,17 +78,24 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
   viewcompat::reset();++cosmeticGeneration;frameCompatibility.store(cfg->compatibilityMode);
  }
  const bool compat=compatibilityEnabled(cfg->compatibilityMode);
- flagsOffset=-1;originOffset=-1;velocityOffset=-1;
- for(const auto& pair:source_entities::classes)if(pair.second.name=="CTerrorPlayer"&&pair.second.schema){
+ // Cache offsets only across the same game-thread schema generation and class.
+ static std::uint64_t schemaGeneration=~std::uint64_t{0};
+ static int schemaClass=-1,cachedFlags=-1,cachedOrigin=-1,cachedVelocity=-1;
+ if(schemaGeneration!=source_entities::classSchemaGeneration||schemaClass!=actor->classId||cachedOrigin<0){
+ schemaGeneration=source_entities::classSchemaGeneration;schemaClass=actor->classId;
+ cachedFlags=cachedOrigin=cachedVelocity=-1;
+ for(const auto& pair:source_entities::classes)if(pair.second.name=="CTerrorPlayer"&&pair.second.id==actor->classId&&pair.second.schema){
   const auto& fields=pair.second.fields;
   auto flags=fields.find("m_fFlags"),origin=fields.find("m_vecOrigin");
   auto velocity=fields.find("m_vecVelocity[0]");
   if(velocity==fields.end()||velocity->second.type!=2)velocity=fields.find("m_vecVelocity");
-  if(velocity!=fields.end()&&velocity->second.type==2&&velocity->second.offset<=65524u)velocityOffset=int(velocity->second.offset);
-  if(flags!=fields.end()&&flags->second.type==0&&flags->second.offset<=65532u)flagsOffset=int(flags->second.offset);
-  if(origin!=fields.end()&&origin->second.type==2&&origin->second.offset<=65524u)originOffset=int(origin->second.offset);
+  if(velocity!=fields.end()&&velocity->second.type==2&&velocity->second.offset<=65524u)cachedVelocity=int(velocity->second.offset);
+  if(flags!=fields.end()&&flags->second.type==0&&flags->second.offset<=65532u)cachedFlags=int(flags->second.offset);
+  if(origin!=fields.end()&&origin->second.type==2&&origin->second.offset<=65524u)cachedOrigin=int(origin->second.offset);
   break;
  }
+ }
+ flagsOffset=cachedFlags;originOffset=cachedOrigin;velocityOffset=cachedVelocity;
  const auto actualShoulder=viewcompat::readShoulder();probeShoulder=actualShoulder?(*actualShoulder?1:0):-1;
  const auto shoulder=(freeCameraRequested&&compat)?
     actualShoulder:std::optional<bool>{};
@@ -106,7 +113,12 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
   viewcompat::status="FreeCamera: world-anchored local player, no camera distance test";
  }else if(compat){
   // Normal game view retains all existing compatibility behavior.
-  auto origin=viewcompat::freshLocalOrigin(entry.entity);
+  std::optional<dango::Vec3> origin;
+  dango::Vec3 v{};
+  if(cachedOrigin>=0&&std::uint64_t(entry.entity)+unsigned(cachedOrigin)+sizeof(v)<=0x100000000ull&&
+     source_entities::wire::load(source_entities::reader,entry.entity+unsigned(cachedOrigin),v)&&
+     std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z)&&
+     std::max({std::abs(v.x),std::abs(v.y),std::abs(v.z)})<=1000000.f)origin=v;
   if(!origin && frame->tick+75>=camera.tick)origin=actor->networkOrigin;
   const auto viewed=viewcompat::detectAndCommit(camera,origin,actualShoulder);
   viewcompat::status=viewed==viewcompat::Mode::First?"第一人称：身体显示已启用":

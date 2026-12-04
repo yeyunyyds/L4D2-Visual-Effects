@@ -38,9 +38,11 @@ inline bool bind(const StudioPose& studio,int index,Vec3& out){
  const auto& p=studio.bindLocal[unsigned(index)];
  out={p[0],p[1],p[2]};return valid(out);
 }
-inline Rig discover(const StudioPose& studio,float fallbackHeight){
+inline Rig discover(const StudioPose& studio,float fallbackHeight,const parts::Selection* knownParts=nullptr){
  Rig rig{};
- const auto selected=parts::discover(studio);
+ parts::Selection fallback;
+ if(!knownParts)fallback=parts::discover(studio,true,false,false);
+ const auto& selected=knownParts?*knownParts:fallback;
  rig.neck=selected.neck;rig.head=selected.head;
  if(studio.count==0||studio.parents.size()!=studio.count||studio.boneNames.size()!=studio.count)return rig;
  // Prefer a stable upper-spine/chest ancestor; the head and neck animate independently.

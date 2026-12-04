@@ -34,7 +34,7 @@ struct Reader {
 };
 inline Reader reader;
 struct ClassInfo {std::string name;int id=-1;wire::Fields fields;dango::animation::LayerLayout layers;bool schema=false;};
-inline std::map<uint32_t,ClassInfo> classes;inline std::map<int,std::string> models;
+inline std::map<uint32_t,ClassInfo> classes;inline std::uint64_t classSchemaGeneration=0;inline std::map<int,std::string> models;
 inline void publish(Frame frame){std::atomic_store(&snapshot,std::make_shared<const Frame>(std::move(frame)));}
 inline void log(const std::string& text){source_camera::log("Entity inventory: "+text);}
 template<size_t N> bool bytes(HMODULE module,uint32_t rva,const uint8_t(&wanted)[N]){uint8_t actual[N];return reader.read(uint32_t(reinterpret_cast<uintptr_t>(module))+rva,actual,N)&&!std::memcmp(actual,wanted,N);}
@@ -178,8 +178,8 @@ inline void captureCombat(const GameCameraFrame& camera){
  }std::atomic_store(&combatSnapshot,std::make_shared<const Frame>(std::move(f)));
 }
 inline void onFrame(const GameCameraFrame& camera)noexcept{
- try{auto request=std::atomic_load(&followRequest);bool active=enabled.load()||browseRequested.load()||request->enabled||localRequestedIndex!=0;if(!active){if(wasEnabled){classes.clear();models.clear();classCatalog.clear();bound=faulted=modelReady=false;bindingChecks.clear();list=modelInfo=nullptr;std::atomic_store(&followSnapshot,std::make_shared<const Frame>());Frame f;f.epoch=camera.epoch;f.tick=camera.tick;publish(std::move(f));}if(lastLocalIndex)std::atomic_store(&localSnapshot,std::make_shared<const Frame>());wasEnabled=false;lastLocalIndex=0;nextLocal=0;return;}
- if(resetRequested.exchange(false)||!wasEnabled||epoch!=camera.epoch){classes.clear();models.clear();classCatalog.clear();bound=faulted=modelReady=false;bindingChecks.clear();nextCapture=nextFollow=nextCombat=nextLocal=0;lastLocalIndex=0;epoch=camera.epoch;wasEnabled=true;}
+ try{auto request=std::atomic_load(&followRequest);bool active=enabled.load()||browseRequested.load()||request->enabled||localRequestedIndex!=0;if(!active){if(wasEnabled){classes.clear();++classSchemaGeneration;models.clear();classCatalog.clear();bound=faulted=modelReady=false;bindingChecks.clear();list=modelInfo=nullptr;std::atomic_store(&followSnapshot,std::make_shared<const Frame>());Frame f;f.epoch=camera.epoch;f.tick=camera.tick;publish(std::move(f));}if(lastLocalIndex)std::atomic_store(&localSnapshot,std::make_shared<const Frame>());wasEnabled=false;lastLocalIndex=0;nextLocal=0;return;}
+ if(resetRequested.exchange(false)||!wasEnabled||epoch!=camera.epoch){classes.clear();++classSchemaGeneration;models.clear();classCatalog.clear();bound=faulted=modelReady=false;bindingChecks.clear();nextCapture=nextFollow=nextCombat=nextLocal=0;lastLocalIndex=0;epoch=camera.epoch;wasEnabled=true;}
  if(request->enabled&&camera.tick>=nextFollow){nextFollow=camera.tick+33;captureFollow(camera,*request);}
  if((enabled.load()||browseRequested.load())&&camera.tick>=nextCapture){nextCapture=camera.tick+200;capture(camera);}
  if(localRequestedIndex&&(localRequestedIndex!=lastLocalIndex||camera.tick>=nextLocal)){lastLocalIndex=localRequestedIndex;nextLocal=camera.tick+200;auto full=std::atomic_load(&snapshot);if(full->epoch==camera.epoch&&full->tick==camera.tick)std::atomic_store(&localSnapshot,full);else captureLocal(camera,localRequestedIndex);}

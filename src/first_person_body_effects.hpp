@@ -117,6 +117,9 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
  const bool wantOffset=settings->forward!=0||settings->right!=0||settings->up!=0;
  const bool wantParts=settings->hideHead||settings->hideArms;
  const bool wantDynamic=settings->dynamicAnchor;
+ const bool fpbDebug=visual::logging::periodicDebugEnabled();
+ const bool returning=ctx.plan==presentation::Path::ReturningHead;
+ if(!fpbDebug&&((returning&&!settings->hideHead)||(!returning&&!wantOffset&&!wantParts&&!wantDynamic))){original(bones,origin);return;}
  const visual::StudioPose* studio=nullptr;
  static thread_local visual::StudioCache cache;
  bool ready=false;
@@ -153,7 +156,6 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
  static thread_local CompatibilityMode lastCompatibility=CompatibilityMode::Off;
  static thread_local std::uint32_t gateEpoch=0,gateHandle=0xffffffffu,gateChecksum=0;
  const auto requestedGeneration=cosmeticGeneration.load();
- const bool fpbDebug=visual::logging::periodicDebugEnabled();
  // Info fast path: do not clear recorder strings on every Studio draw.
  if(fpbDebug!=wasDebug){recorder.reset();cameraLogState=0;wasDebug=fpbDebug;}
  const auto currentViewGeneration=viewcompat::generation.load();
@@ -168,6 +170,7 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
  struct Derived {
   std::uint64_t revision=0;
   std::uint32_t header=0;
+  bool debug=false;
   std::shared_ptr<const Settings> settings;
   parts::Selection parts;
   dynamic::Rig rig;
@@ -175,14 +178,14 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
   const ModelProfile* profile=nullptr;
  };
  static thread_local Derived derived;
- if(ready&&(derived.revision!=cache.revision()||derived.header!=header||derived.settings!=settings)){
+ if(ready&&(derived.revision!=cache.revision()||derived.header!=header||derived.settings!=settings||derived.debug!=fpbDebug)){
   perf::event(perf::Metric::RigMiss);
-  derived.revision=cache.revision();derived.header=header;derived.settings=settings;
-  derived.parts=parts::discover(*studio);
-  derived.rig=dynamic::discover(*studio,settings->fallbackEyeHeight);
+  derived.revision=cache.revision();derived.header=header;derived.settings=settings;derived.debug=fpbDebug;
+  derived.parts=parts::discover(*studio,wantDynamic||fpbDebug||settings->hideHead,settings->hideHead,settings->hideArms);
+  derived.rig=(wantDynamic||fpbDebug)?dynamic::discover(*studio,settings->fallbackEyeHeight,&derived.parts):dynamic::Rig{};
   auto name=visual::canonicalModel(studio->name);
   derived.key=name+"#"+std::to_string(studio->checksum);
-  derived.profile=visual::firstperson::profile(*settings,name,studio->checksum);
+  derived.profile=wantDynamic?visual::firstperson::profile(*settings,name,studio->checksum):nullptr;
  }
  const auto* prof=ready?derived.profile:nullptr;
  const auto& plan=derived.parts;
@@ -192,7 +195,8 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
   tracking.reset();cameraGap.reset();mainView.reset();alignment.reset();retainedAt=0;historyFrame=0;
  }
  if(measuredCamera){
-  measured=distanceprobe::measure(*studio,measuredRig,plan,temporary,measuredPose,localBase.load());
+  const auto motion=distanceprobe::sampleMotion(localBase.load(),ctx.handle,ctx.camera->epoch,fpbDebug);
+  measured=distanceprobe::measure(*studio,measuredRig,plan,temporary,measuredPose,motion,returning,fpbDebug);
  }
  const auto wallNow=GetTickCount64();
  // The engine's draw-time matrix may belong to another render pass. Do not
