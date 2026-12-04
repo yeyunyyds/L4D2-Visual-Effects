@@ -8,6 +8,7 @@
 #include "render_contract.hpp"
 #include "studio_pose.hpp"
 #include "studio_cache.hpp"
+#include "studio_draw_context.hpp"
 #include "target_identity.hpp"
 #include "target_index.hpp"
 #include "entity_selection.hpp"
@@ -249,8 +250,8 @@ template<std::size_t Capacity> __declspec(noinline) void studioTargetDraw(
     const char* studioFailure="Studio metadata rejected";bool changed=false;
     try {
         if(enabled.load() && (target && target->valid) && (poseReason.store("Missing draw bone pointer",std::memory_order_relaxed),bones) &&
-           source_entities::wire::load(source_entities::reader,ptr,header) &&
-           source_entities::wire::load(source_entities::reader,ptr+24,renderable) &&
+           drawcontext::read(info,0,header) &&
+           drawcontext::read(info,24,renderable) &&
            (poseReason.store("Studio header/renderable context mismatch",std::memory_order_relaxed),header==target->header && renderable==target->renderable) &&
            (poseReason.store("Studio header / bone names / hierarchy rejected",std::memory_order_relaxed), (studio=cache.find(source_entities::reader,header,target->identity.epoch,&studioFailure))) &&
            (poseReason.store("Model exceeds selected bone limit",std::memory_order_relaxed),studio->count<=Capacity) &&
@@ -284,7 +285,7 @@ inline void studioCore(void* self,void*,void* results,const void* info,Matrix3x4
     studioCalls.fetch_add(1,std::memory_order_relaxed);
     if(auto observe=studioObserver.load(std::memory_order_acquire))try{
         auto address=std::uint32_t(reinterpret_cast<std::uintptr_t>(info));std::uint32_t header=0,renderable=0;
-        if(source_entities::wire::load(source_entities::reader,address,header)&&source_entities::wire::load(source_entities::reader,address+24,renderable))observe(header,renderable,origin);
+        if(drawcontext::read(info,0,header)&&drawcontext::read(info,24,renderable))observe(header,renderable,origin);
     }catch(...){}
 
     if(!enabled.load()){studioPass(self,results,info,bones,flex,delayed,origin,flags);return;}
@@ -293,8 +294,8 @@ inline void studioCore(void* self,void*,void* results,const void* info,Matrix3x4
     auto ptr=std::uint32_t(reinterpret_cast<std::uintptr_t>(info));
     try {
         if((!target || !target->valid) &&
-           source_entities::wire::load(source_entities::reader,ptr,header) &&
-           source_entities::wire::load(source_entities::reader,ptr+24,renderable)) {
+           drawcontext::read(info,0,header) &&
+           drawcontext::read(info,24,renderable)) {
             fallback=identifyStudio(header,renderable);
             if(fallback.valid){target=&fallback;direct=true;identified.fetch_add(1,std::memory_order_relaxed);}
         }
@@ -308,7 +309,7 @@ inline void studioCore(void* self,void*,void* results,const void* info,Matrix3x4
 
 template<unsigned Capacity> __declspec(noinline) void studioCompose(void* self,void* results,const void* info,Matrix3x4* bones,float* flex,float* delayed,const Vec3& origin,int flags,PoseModifier modifier){
  BasicPoseCopy<Capacity> copy;std::uint32_t header=0,renderable=0;unsigned count=0;auto at=std::uint32_t(uintptr_t(info));
- try {if(source_entities::wire::load(source_entities::reader,at,header)&&source_entities::wire::load(source_entities::reader,at+24,renderable)&&modifier(header,renderable,bones,origin,copy.bones.data(),Capacity,count)&&count&&count<=Capacity)bones=copy.bones.data();}catch(...){poseReason="Entity transform rejected; native pose retained";}
+ try {if(drawcontext::read(info,0,header)&&drawcontext::read(info,24,renderable)&&modifier(header,renderable,bones,origin,copy.bones.data(),Capacity,count)&&count&&count<=Capacity)bones=copy.bones.data();}catch(...){poseReason="Entity transform rejected; native pose retained";}
  studioCore(self,nullptr,results,info,bones,flex,delayed,origin,flags);
 }
 inline void __fastcall studioHook(void* self,void*,void* results,const void* info,Matrix3x4* bones,float* flex,float* delayed,const Vec3& origin,int flags){
@@ -319,6 +320,7 @@ inline void __fastcall studioHook(void* self,void*,void* results,const void* inf
     !studioDecorator.load(std::memory_order_acquire)){
   studioOriginal(self,results,info,bones,flex,delayed,origin,flags);return;
  }
+ drawcontext::Scope drawScope(info);
  auto modifier=poseModifier.load(std::memory_order_acquire);if(!modifier){studioCore(self,nullptr,results,info,bones,flex,delayed,origin,flags);return;}
  if(boneLimit.load()==256)studioCompose<256>(self,results,info,bones,flex,delayed,origin,flags,modifier);else studioCompose<128>(self,results,info,bones,flex,delayed,origin,flags,modifier);
 }
