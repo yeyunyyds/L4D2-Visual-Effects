@@ -128,7 +128,7 @@ public:
  const char* GetVersion()override{return "1.1.3-action-camera-diagnostic";}
  void OnModuleLoaded(const char* name,uintptr_t handle)override{visual::lifetime::Guard guard;if(!guard||!name)return;std::string n(name);if(n=="client"||n=="client.dll")source_camera::clientModule=reinterpret_cast<HMODULE>(handle);if(n=="engine"||n=="engine.dll")source_camera::engineModule=reinterpret_cast<HMODULE>(handle);note("Module loaded: "+n);connect();}
  void OnGameLaunch()override{visual::lifetime::Guard guard;if(!guard)return;note("OnGameLaunch");connect();}
- void OnD3DDeviceCreated(void* d,bool dxvk)override{visual::lifetime::Guard guard;if(!guard)return;note(std::string("OnD3DDeviceCreated dxvk=")+(dxvk?"yes":"no"));visual::hudruntime::created(static_cast<IDirect3DDevice9*>(d));visual::features::host().deviceCreated(static_cast<IDirect3DDevice9*>(d));}
+ void OnD3DDeviceCreated(void* d,bool dxvk)override{visual::lifetime::Guard guard;if(!guard)return;note(std::string("OnD3DDeviceCreated dxvk=")+(dxvk?"yes":"no"));visual::hudruntime::created(static_cast<IDirect3DDevice9*>(d));}
  const char* RequestHudMenu(bool title)override{visual::lifetime::Guard guard;if(!guard)return nullptr;if(title)return "L4D2Visual 1.1.3-action-camera-diagnostic";visual::hudruntime::hud.open();static std::string entry;std::ostringstream address;address<<"0x"<<std::hex<<reinterpret_cast<uintptr_t>(&openMenu);entry="\"L4D2Visual\" { \"打开视觉效果菜单\" { \"callback\" \""+address.str()+"\" } }";return entry.c_str();}
  // Destructor/host teardown can run under Loader Lock: atomics only.
  void requestStop() noexcept {visual::lifetime::requestStop();visual::freecamera::apiLive=false;source_camera::frameListener=nullptr;}
@@ -139,6 +139,7 @@ public:
   const auto deadline=GetTickCount64()+1000;
   while(visual::lifetime::callbacks.load()&&GetTickCount64()<deadline)Sleep(1);
   if(visual::lifetime::callbacks.load()){note("Visual shutdown deferred: callbacks in flight; module retained");stopStarted=false;return;}
+  if(!visual::hudruntime::disconnect()){note("Visual shutdown deferred: Present Broker transaction active");stopStarted=false;return;}
   visual::features::host().quiesce();visual::features::host().stop();visual::features::disconnectRender();source_entities::combatRequested=false;visual::modelpath::apply(false);visual::hudruntime::stop();visual::render::stop();source_entities::browseRequested=false;source_camera::shutdownListener=nullptr;source_camera::stop();
  #ifdef VISUAL_FPB_ACTION_DIAGNOSTIC
   source_camera::actionPreRender=nullptr;visual::render::actionDrawObserver=nullptr;visual::firstperson::actiondiag::flush(true);

@@ -26,3 +26,26 @@ jobs:
           name: L4D2Visual-1.1.3-action-camera-diagnostic
           path: build/L4D2Visual-1.1.3-action-camera-diagnostic.zip
           if-no-files-found: error
+      - name: Build native Broker smoke fixtures
+        run: bash scripts/build-present-broker-smoke.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: broker-native-smoke
+          path: build/broker-smoke/
+          if-no-files-found: error
+  native-smoke:
+    needs: mingw-x86
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: broker-native-smoke
+          path: broker-smoke
+      - name: Verify both host orders using x86 DLLs
+        shell: pwsh
+        working-directory: broker-smoke
+        run: |
+          .\present-broker-smoke.exe visual
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\present-broker-smoke.exe dango
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
