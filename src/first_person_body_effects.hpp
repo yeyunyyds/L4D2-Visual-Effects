@@ -51,13 +51,16 @@ struct Context {
  std::shared_ptr<const Settings> options;
  std::shared_ptr<const dango::GameCameraFrame> camera;
  std::uint32_t handle=0xffffffffu;
+ presentation::Path plan=presentation::Path::Native;
 };
 inline bool select(std::uint32_t renderable,Context& ctx) noexcept {
- if(!validatedLocal.load(std::memory_order_acquire))return false;
+ ctx.plan=frameDrawPath.load(std::memory_order_acquire);
+ if(ctx.plan==presentation::Path::Native||!validatedLocal.load(std::memory_order_acquire))return false;
+ if(ctx.plan==presentation::Path::Full&&!native::active.load())return false;
  auto base=localBase.load(std::memory_order_acquire);
  if(!base||renderable!=base+4)return false;
  ctx.options=std::atomic_load(&options);
- if(!ctx.options->enabled||recoverySuspended.load(std::memory_order_acquire))return false;
+ if(!ctx.options->enabled||recoverySuspended.load(std::memory_order_acquire)||ctx.options->compatibilityMode!=frameCompatibility.load())return false;
  // Diagnostic mode measures all verified local draws, including native third person.
  ctx.camera=std::atomic_load(&source_camera::snapshot);
  if(!ctx.camera->active||ctx.camera->epoch!=currentEpoch.load(std::memory_order_acquire))return false;
@@ -76,7 +79,6 @@ inline bool select(std::uint32_t renderable,Context& ctx) noexcept {
 template<class Original> inline void draw(const void* info,visual::Matrix3x4* bones,
  const dango::Vec3& origin,int studioFlags,Original&& original) {
  std::uint32_t renderable=0,header=0;
- auto ptr=std::uint32_t(std::uintptr_t(info));
  if(!info||!drawcontext::read(info,24,renderable)){
   original(bones,origin);return;
  }
@@ -197,8 +199,7 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
  // With third-person compatibility disabled the committed camera mode is
  // intentionally Unknown. Use positive same-draw evidence for pass isolation
  // without changing the user's compatibility/visibility policy.
- const bool committedFirst=!compatibilityEnabled(settings->compatibilityMode)||
-     viewcompat::mode.load(std::memory_order_acquire)==viewcompat::Mode::First;
+ const bool committedFirst=ctx.plan==presentation::Path::Full;
  const bool observedFirst=measuredCamera&&measured.view.evidence==viewcompat::Mode::First;
  const bool secondaryPass=measuredCamera&&mainView.isSecondary(
       committedFirst,measured.shoulder,measured.originKnown,
@@ -230,7 +231,7 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
  const bool compatibility=compatibilityEnabled(compatibilityMode);
  viewpolicy::Decision decision{};
  bool retainedCamera=false;
- const auto pathPlan=presentation::choose(compatibilityMode,viewcompat::mode.load(),viewcompat::enteringFirst.load(),probeShoulder.load(),native::active.load());
+ const auto pathPlan=ctx.plan;
  decision.full=pathPlan==presentation::Path::Full;
  decision.reason=decision.full?"committed-first":"native-view";
  if(compatibilityMode==CompatibilityMode::Strict){

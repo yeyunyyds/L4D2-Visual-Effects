@@ -110,10 +110,11 @@ inline bool action(std::uintptr_t id){
  if(id==861){auto s=*std::atomic_load(&visual::firstperson::options);s.enabled=!s.enabled;
   std::atomic_store(&visual::firstperson::options,std::make_shared<const visual::firstperson::Settings>(s));
   ++firstperson::cosmeticGeneration;
-  bool restored=true;if(!s.enabled)restored=visual::firstperson::native::disable();
+  if(!s.enabled)firstperson::frameDrawPath=firstperson::presentation::Path::Native;
+  const bool restored=firstperson::native::restoredVerified.load();
   saveMessage=s.enabled?(firstperson::recoverySuspended.load()?u8"已保留开启设置，本图暂停直至下次进图":u8"第一人称身体已请求开启，正在验证本机玩家"):
     restored?u8"第一人称身体已关闭，原生绘制状态已恢复":
-    u8"身体功能已关闭，但原生补丁恢复未确认；请查看诊断并完全退出游戏";
+    u8"身体功能已关闭；将在游戏帧安全阶段协调原生绘制权限";
   note(s.enabled?"FirstPersonBody menu toggle: ON requested":"FirstPersonBody menu toggle: OFF requested");return true;
  }
  return false;
@@ -134,6 +135,7 @@ inline modules::Module create(){
   firstperson::writeSettings(j,*std::atomic_load(&firstperson::options));
  };
  // Local player data is requested separately; FPB does not need the full inventory.
+ m.needsFrame=[] {return std::atomic_load(&firstperson::options)->enabled||firstperson::validatedLocal.load()||!firstperson::native::restoredVerified.load()||(freecamera::requested.load()&&freecamera::externalSession.load()&&freecamera::bodyClear.load());};
  m.frame=[](const dango::GameCameraFrame& frame) {
   // Keep the real player entity rendered while FreeCamera observes it.
   // onFrame still verifies the local handle/model/life state before opening
@@ -149,8 +151,7 @@ inline modules::Module create(){
                   int studioFlags,void* context,modules::StudioNext next){
   // No model metadata, pointer reads or pose processing while FPB is off.
   if(!firstperson::effectiveEnabled()||
-     (!firstperson::native::active.load(std::memory_order_acquire)&&
-       !(firstperson::frameCompatibility.load()==firstperson::CompatibilityMode::Strict&&viewcompat::enteringFirst.load()))){
+     firstperson::frameDrawPath.load(std::memory_order_acquire)==firstperson::presentation::Path::Native){
    next(context,bones,origin);return;
   }
   if(firstperson::freecamerabody::passOriginalStudio(

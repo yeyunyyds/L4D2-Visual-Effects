@@ -8,6 +8,7 @@
 #include "free_camera_body_policy.hpp"
 #include "first_person_native_gate.hpp"
 #include "first_person_native_visibility.hpp"
+#include "first_person_draw_plan.hpp"
 #include "view_compat_runtime.hpp"
 #include "local_player.hpp"
 #include "survivors.hpp"
@@ -26,14 +27,17 @@ inline std::atomic<unsigned> cosmeticGeneration{0},recoveryGeneration{0};
 inline std::atomic<bool> recoverySuspended{false};
 inline bool effectiveEnabled() noexcept {return !recoverySuspended.load(std::memory_order_acquire)&&std::atomic_load(&options)->enabled;}
 inline std::atomic<CompatibilityMode> frameCompatibility{CompatibilityMode::Off};
+inline std::atomic<presentation::Path> frameDrawPath{presentation::Path::Native};
 inline void clear() noexcept{
- worldBodyActive=false;validatedLocal=false;currentHandle=0xffffffffu;currentEpoch=0;localBase=0;localTick=0;flagsOffset=-1;originOffset=-1;velocityOffset=-1;probeShoulder=-1;
+ frameDrawPath=presentation::Path::Native;
+ if(validatedLocal.exchange(false)){viewcompat::reset();++cosmeticGeneration;}
+ worldBodyActive=false;currentHandle=0xffffffffu;currentEpoch=0;localBase=0;localTick=0;flagsOffset=-1;originOffset=-1;velocityOffset=-1;probeShoulder=-1;
 }
 inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequested=false,bool forceWorldBody=false) noexcept {
  // Reset the first-/third-person evidence on BOTH F6 edges. The detached
  // camera's distance is not a valid hint after returning to normal view.
  if(cameraTransition.update(freeCameraRequested)){viewcompat::reset();++cosmeticGeneration;}
- struct RestoreOnFailure {bool succeeded=false;~RestoreOnFailure(){if(!succeeded)native::disable();}} gate;
+ struct RestoreOnFailure {bool succeeded=false;~RestoreOnFailure(){if(!succeeded){frameDrawPath=presentation::Path::Native;native::disable();}}} gate;
  if(!effectiveEnabled()&&!forceWorldBody){
   clear();status=recoverySuspended.load()?u8"本图自动暂停：下次进图恢复":u8"关闭：原生可见性保持不变";return;
  }
@@ -68,6 +72,7 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
  // FreeCamera moves only the camera. The verified local player remains a
  // real networked CTerrorPlayer at its original position. Do not classify
  // detached camera distance as third-person view.
+ if(currentHandle.load()!=handle||currentEpoch.load()!=camera.epoch){viewcompat::reset();++cosmeticGeneration;}
  const auto cfg=std::atomic_load(&options);
  if(frameCompatibility.load()!=cfg->compatibilityMode){
   viewcompat::reset();++cosmeticGeneration;frameCompatibility.store(cfg->compatibilityMode);
@@ -112,7 +117,6 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
  }else if(viewcompat::mode.load(std::memory_order_acquire)!=viewcompat::Mode::Unknown){
   viewcompat::reset();viewcompat::status="视角兼容已关闭";
  }
-  if(currentHandle.load()!=handle||currentEpoch.load()!=camera.epoch)++cosmeticGeneration;
  currentHandle=handle;currentEpoch=camera.epoch;localBase=entry.entity;localTick=camera.tick;
  validatedLocal=true;
  // The one-byte patch previously stayed active through third-person views,
@@ -124,6 +128,7 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
   worldBodyActive=false;
   if(native::disable()){
    gate.succeeded=true;
+   frameDrawPath=bodyMode==freecamerabody::Mode::NormalView&&effectiveEnabled()?presentation::choose(cfg->compatibilityMode,viewcompat::mode.load(),viewcompat::enteringFirst.load(),probeShoulder.load(),false):presentation::Path::Native;
    status=compat?
      u8"视角未确认为第一人称：原生 DrawModel 门控已恢复":
      u8"明确第三人称：原生 DrawModel 门控已恢复";
@@ -133,6 +138,7 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
  if(!native::enable(entry.entity)){worldBodyActive=false;status=native::state.load();return;}
  worldBodyActive=bodyMode==freecamerabody::Mode::WorldAnchored;
  gate.succeeded=true;
+ frameDrawPath=bodyMode==freecamerabody::Mode::NormalView&&effectiveEnabled()?presentation::choose(cfg->compatibilityMode,viewcompat::mode.load(),viewcompat::enteringFirst.load(),probeShoulder.load(),true):presentation::Path::Native;
  status=worldBodyActive.load()?u8"FreeCamera：本机模型保留世界原位（原生骨骼）":
                               u8"本机原生 DrawModel 分支已放行";
 }

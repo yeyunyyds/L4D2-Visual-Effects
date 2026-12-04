@@ -8,9 +8,11 @@
 namespace visual::features {
 inline modules::Host& host(){static modules::Host instance;return instance;}
 inline void prepareRender(){
- auto& h=host();h.prepare();
- // Enabled-only Studio decoration; no FPB route in the off state.
- render::studioDecorator=firstperson::effectiveEnabled()?
+ host().prepare();
+}
+inline void publishBodyDecorator(){
+ // The frame plan owns cosmetic permissions. Native/world-only views bypass all FPB Studio work.
+ render::studioDecorator=firstperson::effectiveEnabled()&&firstperson::frameDrawPath.load()!=firstperson::presentation::Path::Native?
   +[](const void* info,Matrix3x4* bones,const dango::Vec3& origin,int studioFlags,void* data,render::StudioNext next){
     host().decorateStudio(info,bones,origin,studioFlags,data,next);
   }:nullptr;
@@ -19,7 +21,7 @@ inline void publishObservers(){auto& h=host();
  render::modelObserver=h.observing()?+[](std::uint32_t header,int index,const dango::Vec3& origin){host().observeModel(header,index,origin);}:nullptr;
  render::studioObserver=h.observing()?+[](std::uint32_t header,std::uint32_t entity,const dango::Vec3& origin){host().observeStudio(header,entity,origin);}:nullptr;
 }
-inline void finishRender(){publishObservers();render::poseModifier=host().modifying()?+[](std::uint32_t header,std::uint32_t entity,const Matrix3x4* input,const dango::Vec3& origin,Matrix3x4* output,unsigned capacity,unsigned& count){return host().modifyPose(header,entity,input,origin,output,capacity,count);}:nullptr;}
+inline void finishRender(){publishBodyDecorator();publishObservers();render::poseModifier=host().modifying()?+[](std::uint32_t header,std::uint32_t entity,const Matrix3x4* input,const dango::Vec3& origin,Matrix3x4* output,unsigned capacity,unsigned& count){return host().modifyPose(header,entity,input,origin,output,capacity,count);}:nullptr;}
 inline void disconnectRender(){render::modelObserver=nullptr;render::studioObserver=nullptr;render::poseModifier=nullptr;render::studioDecorator=nullptr;}
 inline void install(){
  auto& h=host();modules::Module aim;aim.id="aim";aim.needsEntities=aimruntime::hasPending;aim.frame=aimruntime::onFrame;aim.quiesce=aimruntime::stop;
