@@ -70,6 +70,11 @@ inline void refresh(const dango::GameCameraFrame& f){
  bool found=false;
  for(const auto& c:source_entities::classes)if(c.second.name=="CTerrorPlayer"&&c.second.id==id&&c.second.schema){
   found=true;
+  source_entities::wire::ClientClass cls{};
+  if(source_entities::wire::load(source_entities::reader,c.first,cls)&&cls.table){
+   for(const auto& hint:source_entities::wire::combatSchemaHints(source_entities::reader,cls.table))
+    source_camera::log("FPB_ACTION_SCHEMA_HINT "+hint);
+  }
   for(unsigned i=0;i<fieldCount;++i){auto it=c.second.fields.find(names[i]);if(it!=c.second.fields.end()&&it->second.offset<=65524u){next->offsets[i]=int(it->second.offset);next->types[i]=it->second.type;}}
   break;
  }
@@ -140,12 +145,14 @@ inline void sample(const Schema& s,const char* stage,const dango::GameCameraFram
  // for a complete small integer word, B is deliberately unverified.
  int action=ok[0]&&v[0]<=32?int(v[0]):-1;
  const int candidateA=action<0?-1:int(action==1);
- const int candidateB=-1; // force-view raw timestamp is not a verified live camera predicate
+ // This is only a clock-correlation hypothesis, not the native camera predicate.
+ const float force=asFloat(v[3],ok[3]&&s.types[3]==1),sim=asFloat(v[6],ok[6]);
+ const int candidateB=std::isfinite(force)&&std::isfinite(sim)&&sim>0.f&&sim<10000000.f&&force>=0.f&&force<10000000.f?int(force>sim):-1;
  const int candidateC=originalWouldDraw;
  auto cfg=std::atomic_load(&options);
  Row row{};
  std::snprintf(row.text,sizeof(row.text),
- "FPB_ACTION stage=%s frame=%llu tick=%llu epoch=%u handle=%u compat=%s plan=%d committed=%s native=%d jz=%d flags=0x%x modified=%d cam=%d shoulder=%d geo=%s xy=%.2f z=%.2f eye=%.2f/%.2f/%.2f valid=0x%x actionRaw=0x%x action=%d owner=0x%x target=0x%x forceView=%.5f progressStart=%.5f progressDurationRaw=0x%x simTime=%.5f tickBaseRaw=0x%x observerRaw=0x%x observerTarget=0x%x drawPlayerRaw=0x%x thirdRaw=0x%x gateRaw=%d checkedPredicate=%d originalWouldDraw=%d candA=%d candB=%d candC=%d",
+ "FPB_ACTION stage=%s frame=%llu tick=%llu epoch=%u handle=%u compat=%s plan=%d committed=%s native=%d jz=%d flags=0x%x modified=%d cam=%d shoulder=%d geo=%s xy=%.2f z=%.2f eye=%.2f/%.2f/%.2f valid=0x%x actionRaw=0x%x action=%d owner=0x%x target=0x%x forceView=%.5f progressStart=%.5f progressDurationRaw=0x%x simTime=%.5f tickBaseRaw=0x%x observerRaw=0x%x observerTarget=0x%x drawPlayerRaw=0x%x thirdRaw=0x%x gateRaw=%d checkedPredicate=%d originalWouldDraw=%d candA=%d candB=%d candBSource=force-vs-sim-unverified candC=%d",
  stage,static_cast<unsigned long long>(source_camera::renderBegins.load()),static_cast<unsigned long long>(GetTickCount64()),unsigned(s.epoch),unsigned(s.handle),compatibilityLabel(cfg->compatibilityMode),int(frameDrawPath.load()),viewcompat::label(viewcompat::mode.load()),int(native::active.load()),jz,unsigned(flags),modified,int(camera),shoulder?int(*shoulder):-1,viewcompat::label(geo.evidence),double(geo.horizontal),double(geo.eyeHeight),double(pose.eye.x),double(pose.eye.y),double(pose.eye.z),valid,unsigned(v[0]),action,unsigned(v[2]),unsigned(v[1]),double(asFloat(v[3],ok[3]&&s.types[3]==1)),double(asFloat(v[4],ok[4]&&s.types[4]==1)),unsigned(v[5]),double(asFloat(v[6],ok[6])),unsigned(v[7]),unsigned(v[8]),unsigned(v[9]),unsigned(v[10]),unsigned(v[11]),rawGate,predicate,originalWouldDraw,candidateA,candidateB,candidateC);
  enqueue(row);
 }
