@@ -38,6 +38,12 @@ int main(){
  Host demand;bool run=false,cleanupPending=false;int normalCalls=0;
  Module dormant;dormant.id="dormant";dormant.needsFrame=[&]{return run||cleanupPending;};dormant.frame=[&](const auto&){++normalCalls;cleanupPending=false;};
  demand.add(dormant);demand.freeze();demand.frame({});check(normalCalls==0);run=true;demand.frame({});check(normalCalls==1);run=false;cleanupPending=true;demand.frame({});demand.frame({});check(normalCalls==2);
+ Host routes;bool enabled=false;unsigned prepared=0,ticked=0,polled=0;
+ Module routed;routed.id="routed";routed.needsPrepare=routed.needsTick=routed.needsPollOverlay=[&]{return enabled;};
+ routed.prepare=[&]{++prepared;};routed.tick=[&](auto){++ticked;};routed.pollOverlay=[&](const auto&,bool,bool,bool){++polled;};
+ routed.modifying=[&]{return enabled;};routed.poseCandidate=[](auto entity){return entity==42;};routed.modifyPose=[](auto,auto,const auto*,const auto&,auto*,auto,unsigned&){return true;};
+ routes.add(routed);routes.freeze();routes.prepare();routes.tick(1);routes.pollOverlay({},false,false,true);check(prepared==0&&ticked==0&&polled==0&&!routes.mayModifyPose(42));
+ enabled=true;routes.prepare();routes.tick(2);routes.pollOverlay({},false,false,true);check(prepared==1&&ticked==1&&polled==1&&routes.mayModifyPose(42)&&!routes.mayModifyPose(41));
  std::weak_ptr<int> weak;
  {Host lifetime;Module owned;owned.id="owned";auto state=std::make_shared<int>(12);weak=state;owned.stateOwner=state;owned.action=[pointer=state.get()](auto id){return id==unsigned(*pointer);};lifetime.add(std::move(owned));lifetime.freeze();state.reset();check(!weak.expired()&&lifetime.action(12));}
  check(weak.expired());

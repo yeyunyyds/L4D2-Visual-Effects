@@ -13,6 +13,12 @@ int main(){
  "valvebiped.bip01_r_upperarm","valvebiped.bip01_r_hand"};
  studio.parents={-1,0,1,2,3,1,5,6,1,8};
  auto plan=discover(studio);
+ auto anchors=discover(studio,true,false,false);
+ assert(anchors.head==3&&anchors.neck==2&&anchors.headBones.empty()&&anchors.leftArm==-1&&anchors.rightArm==-1);
+ auto armsOnly=discover(studio,false,false,true);
+ assert(armsOnly.head==-1&&armsOnly.headBones.empty()&&armsOnly.leftBones==plan.leftBones&&armsOnly.rightBones==plan.rightBones);
+ auto noParts=discover(studio,false,false,false);
+ assert(noParts.head==-1&&noParts.leftArm==-1&&noParts.rightArm==-1);
  assert(plan.head==3&&plan.neck==2&&plan.headBones.size()==2);
  assert(plan.leftArm==6&&plan.rightArm==8&&plan.leftBones.size()==2&&plan.rightBones.size()==2);
  std::array<Matrix3x4,10> bone{};

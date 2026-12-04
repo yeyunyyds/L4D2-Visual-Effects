@@ -4,8 +4,12 @@
 #include "tank_visibility.hpp"
 #include "tank_warning_geometry.hpp"
 namespace visual::tank {
-inline bool needed(){auto s=std::atomic_load(&options);auto f=std::atomic_load(&snapshot);auto c=std::atomic_load(&source_camera::snapshot);auto now=GetTickCount64();auto visual=std::atomic_load(&visualSettings);const char* reason=nullptr;
- if(faulted)reason="predictor faulted";else if(!s->enabled)reason="Tank prediction disabled";else if(!s->draw)reason="Tank drawing disabled";else if(!visual->showBar&&!visual->showRange&&!visual->showDirection&&!visual->showTarget)reason="all Tank display components disabled";else if(!display::foreground)reason="game not foreground";else if(display::paused)reason="Tank display suspended after Escape; rotate view or restore drawing";else if(!c->active)reason="camera inactive";else if(c->epoch!=f->epoch)reason="camera/result epoch mismatch";else if(now<f->tick||now-f->tick>250)reason="Tank result stale";else if(f->tanks.empty())reason="no Tank results";
+inline bool needed(){auto s=std::atomic_load(&options);
+ if(faulted){display::gateReason="predictor faulted";return false;}
+ if(!s->enabled){display::gateReason="Tank prediction disabled";return false;}
+ if(!s->draw){display::gateReason="Tank drawing disabled";return false;}
+ auto f=std::atomic_load(&snapshot);auto c=std::atomic_load(&source_camera::snapshot);auto now=GetTickCount64();auto visual=std::atomic_load(&visualSettings);const char* reason=nullptr;
+ if(!visual->showBar&&!visual->showRange&&!visual->showDirection&&!visual->showTarget)reason="all Tank display components disabled";else if(!display::foreground)reason="game not foreground";else if(display::paused)reason="Tank display suspended after Escape; rotate view or restore drawing";else if(!c->active)reason="camera inactive";else if(c->epoch!=f->epoch)reason="camera/result epoch mismatch";else if(now<f->tick||now-f->tick>250)reason="Tank result stale";else if(f->tanks.empty())reason="no Tank results";
  display::gateReason=reason?reason:"ready";return !reason;
 }
 inline void pollDisplay(const dango::GameCameraFrame& camera,bool escape,bool pluginMenu,bool foreground){static OverlayGate gate;auto cfg=std::atomic_load(&options);gate.poll(camera,escape,pluginMenu,foreground,cfg->enabled&&cfg->draw,display::resumeRequested.exchange(false));display::foreground=foreground;display::paused=gate.paused;}

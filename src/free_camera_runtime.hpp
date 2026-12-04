@@ -700,7 +700,7 @@ inline void poll(bool escape,bool menu,bool gameForeground){
  // Preserve the first idle poll to release text/hotkey state. Further idle
  // polls publish menu blocking without taking the motion mutex.
  const bool demanded=cameraWanted||keyEnabled;
- if(demanded||wasDemanded){std::lock_guard<std::mutex> lock(motionMutex);refreshTextLocked(GetTickCount64(),demanded);typing=textInputBlocked.load();}
+ if(demanded||wasDemanded||textInputBlocked.load()){std::lock_guard<std::mutex> lock(motionMutex);refreshTextLocked(GetTickCount64(),demanded);typing=textInputBlocked.load();}
  wasDemanded=demanded;
  // Escape used to close chat must not be treated as an AFK interruption.
  escape=escape&&!typing;

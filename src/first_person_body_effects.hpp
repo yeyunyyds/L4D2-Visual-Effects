@@ -37,9 +37,8 @@ inline std::shared_ptr<const ModelIdentity> activeModel() {
     tick<sample||tick-sample>2000)return nullptr;
  return current;
 }
-inline void observeModel(const visual::StudioPose& studio,std::uint32_t epoch,std::uint32_t handle,unsigned recovery){
+inline void observeModel(const visual::StudioPose& studio,const std::string& name,std::uint32_t epoch,std::uint32_t handle,unsigned recovery){
  if(recovery!=recoveryGeneration.load(std::memory_order_acquire)||recoverySuspended.load())return;
- auto name=visual::canonicalModel(studio.name);
  auto current=std::atomic_load(&modelIdentity);
  if(!current||current->name!=name||current->checksum!=studio.checksum||current->epoch!=epoch||current->handle!=handle||current->recovery!=recovery){
   std::atomic_store(&modelIdentity,
@@ -50,14 +49,14 @@ inline void observeModel(const visual::StudioPose& studio,std::uint32_t epoch,st
 struct Context {
  std::shared_ptr<const Settings> options;
  std::shared_ptr<const dango::GameCameraFrame> camera;
- std::uint32_t handle=0xffffffffu;
+ std::uint32_t handle=0xffffffffu,base=0;
  presentation::Path plan=presentation::Path::Native;
 };
 inline bool select(std::uint32_t renderable,Context& ctx) noexcept {
  ctx.plan=frameDrawPath.load(std::memory_order_acquire);
  if(ctx.plan==presentation::Path::Native||!validatedLocal.load(std::memory_order_acquire))return false;
  if(ctx.plan==presentation::Path::Full&&!native::active.load())return false;
- auto base=localBase.load(std::memory_order_acquire);
+ auto base=localBase.load(std::memory_order_acquire);ctx.base=base;
  if(!base||renderable!=base+4)return false;
  ctx.options=std::atomic_load(&options);
  if(!ctx.options->enabled||recoverySuspended.load(std::memory_order_acquire)||ctx.options->compatibilityMode!=frameCompatibility.load())return false;
@@ -134,7 +133,6 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
    ready=true;
    for(unsigned i=0;i<studio->count;++i)
     if(!parts::matrixValid(temporary[i])){ready=false;break;}
-   if(ready)observeModel(*studio,ctx.camera->epoch,ctx.handle,recovery);
   }
  }
  // Read original-to-FPB matrices and live entity origin before cosmetics.
@@ -170,23 +168,25 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
  struct Derived {
   std::uint64_t revision=0;
   std::uint32_t header=0;
-  bool debug=false;
+  bool debug=false,returning=false;
   std::shared_ptr<const Settings> settings;
   parts::Selection parts;
   dynamic::Rig rig;
-  std::string key;
+  std::string name,key;
   const ModelProfile* profile=nullptr;
  };
  static thread_local Derived derived;
- if(ready&&(derived.revision!=cache.revision()||derived.header!=header||derived.settings!=settings||derived.debug!=fpbDebug)){
+ if(ready&&(derived.revision!=cache.revision()||derived.header!=header||derived.settings!=settings||derived.debug!=fpbDebug||derived.returning!=returning)){
   perf::event(perf::Metric::RigMiss);
-  derived.revision=cache.revision();derived.header=header;derived.settings=settings;derived.debug=fpbDebug;
-  derived.parts=parts::discover(*studio,wantDynamic||fpbDebug||settings->hideHead,settings->hideHead,settings->hideArms);
-  derived.rig=(wantDynamic||fpbDebug)?dynamic::discover(*studio,settings->fallbackEyeHeight,&derived.parts):dynamic::Rig{};
-  auto name=visual::canonicalModel(studio->name);
-  derived.key=name+"#"+std::to_string(studio->checksum);
-  derived.profile=wantDynamic?visual::firstperson::profile(*settings,name,studio->checksum):nullptr;
+  derived.revision=cache.revision();derived.header=header;derived.settings=settings;derived.debug=fpbDebug;derived.returning=returning;
+  const bool needRig=(wantDynamic&&!returning)||fpbDebug;
+  derived.parts=parts::discover(*studio,needRig||settings->hideHead,settings->hideHead,settings->hideArms&&!returning);
+  derived.rig=needRig?dynamic::discover(*studio,settings->fallbackEyeHeight,&derived.parts):dynamic::Rig{};
+  derived.name=visual::canonicalModel(studio->name);
+  derived.key=needRig?derived.name+"#"+std::to_string(studio->checksum):std::string{};
+  derived.profile=wantDynamic&&!returning?visual::firstperson::profile(*settings,derived.name,studio->checksum):nullptr;
  }
+ if(ready)observeModel(*studio,derived.name,ctx.camera->epoch,ctx.handle,recovery);
  const auto* prof=ready?derived.profile:nullptr;
  const auto& plan=derived.parts;
  if(ready)measuredRig=derived.rig;
@@ -195,7 +195,7 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
   tracking.reset();cameraGap.reset();mainView.reset();alignment.reset();retainedAt=0;historyFrame=0;
  }
  if(measuredCamera){
-  const auto motion=distanceprobe::sampleMotion(localBase.load(),ctx.handle,ctx.camera->epoch,fpbDebug);
+  const auto motion=distanceprobe::sampleMotion(ctx.base,ctx.handle,ctx.camera->epoch,fpbDebug);
   measured=distanceprobe::measure(*studio,measuredRig,plan,temporary,measuredPose,motion,returning,fpbDebug);
  }
  const auto wallNow=GetTickCount64();
