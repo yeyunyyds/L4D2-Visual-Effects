@@ -133,10 +133,21 @@ inline Mode detectGuess(const dango::GameCameraFrame& camera,const std::optional
                         const std::optional<bool>& shoulder,int action) noexcept {
  // Only the known action and its return window change legacy Guess.
  if(action==1||testLatch.returnPending){
-  const auto m=detectTest(camera,origin,shoulder,action);
+  dango::CameraPose pose{};Observation geo{};
+  const bool valid=camera.active&&origin.has_value()&&dango::cameraPose(camera,pose);
+  if(valid)geo=classify(pose,origin,std::nullopt);
+  shoulderValue=shoulder?int(*shoulder):-1;testAction=action;
+  horizontalUnits=std::isfinite(geo.horizontal)?int(geo.horizontal):-1;
+  eyeHeightUnits=std::isfinite(geo.eyeHeight)?int(geo.eyeHeight):-1;
+  const auto m=testLatch.update(action,shoulderValue.load(),geo,valid,camera.tick,camera.epoch);
   guessActionBlocked=testLatch.returnPending;
   latch.reset();
-  if(guessActionBlocked.load())return m;
+  if(guessActionBlocked.load()){publishTest(m);return m;}
+  // The existing return window already provided stable first evidence;
+  // seed the legacy latch only if the old classifier also confirms it.
+  if(valid&&classify(pose,origin,shoulder).evidence==Mode::First){
+   latch.committed=latch.candidate=Mode::First;latch.epoch=camera.epoch;latch.lastTick=camera.tick;
+  }
  }
  guessActionBlocked=false;testAction=action;testReason=TestReason::Geometry;
  return detectAndCommit(camera,origin,shoulder);
