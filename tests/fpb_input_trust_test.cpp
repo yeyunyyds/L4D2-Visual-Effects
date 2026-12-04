@@ -40,4 +40,11 @@ int main(){
  p.reset();
  r=p.update(0,0,-1,0,unknown,true,false,400,2);
  assert(r.b==Mode::Unknown&&r.c==Mode::Unknown&&r.d==Mode::Unknown);
+ p.reset();
+ r=p.update(0,0,-1,0,first,true,true,500,3,1,0);
+ assert(r.raw==-1&&r.bSlot[0]==Mode::Third&&r.bSlot[1]==Mode::Unknown);
+ r=p.update(0,0,-1,0,first,true,true,596,3,1,0);
+ assert(r.bSlot[0]==Mode::Third&&r.bSlot[1]==Mode::First);
+ assert(r.cSlot[0]==Mode::Third&&r.cSlot[1]==Mode::First);
+ assert(r.b==Mode::First); // consensus unknown: ordinary Hybrid fallback
 }
