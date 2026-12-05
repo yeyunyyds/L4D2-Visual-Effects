@@ -92,4 +92,21 @@ int main(){
  n.reset();assert(n.update(0,0,0,Mode::Unknown,first,true,100,13)==Mode::Unknown);
  assert(n.update(0,0,0,Mode::Unknown,first,true,196,13)==Mode::First);
  assert(n.update(0,0,0,Mode::Unknown,intermediate,true,210,13)==Mode::First);
+ // Raw denial, warm-Hybrid stale First, fresh return, verified priority.
+ n.reset();assert(n.update(0,-1,0,Mode::First,first,true,100,20)==Mode::First);
+ assert(n.revokeRaw(110,20)==Mode::Third&&n.rawHold&&!n.externalHold);
+ assert(n.update(0,-1,0,Mode::First,first,true,120,20,true)==Mode::Third);
+ assert(n.update(0,-1,0,Mode::First,intermediate,true,130,20)==Mode::Third);
+ assert(n.update(0,-1,0,Mode::Unknown,first,true,140,20)==Mode::Third);
+ assert(n.update(0,-1,0,Mode::First,first,true,235,20)==Mode::Third);
+ assert(n.update(0,-1,0,Mode::First,first,true,236,20)==Mode::First&&!n.rawHold);
+ assert(n.update(0,0,0,Mode::First,first,true,240,20,true)==Mode::Unknown);
+ assert(n.update(0,0,0,Mode::First,first,true,336,20,true)==Mode::First);
+ assert(n.update(0,-1,0,Mode::First,first,true,340,20,true)==Mode::Third);
+ assert(n.update(1,-1,0,Mode::First,first,true,350,20,true)==Mode::Third&&n.externalHold&&!n.rawHold);
+ assert(n.update(0,-1,0,Mode::First,first,true,360,20,true)==Mode::Third&&n.externalHold&&n.rawHold);
+ assert(n.update(0,-1,0,Mode::First,first,true,370,20)==Mode::Third);
+ assert(n.update(0,-1,0,Mode::First,first,true,466,20)==Mode::First);
+ assert(n.update(0,-1,0,Mode::First,first,true,470,20,true)==Mode::Third);
+ assert(n.update(0,-1,0,Mode::First,first,true,480,21)==Mode::First&&!n.rawHold);
 }

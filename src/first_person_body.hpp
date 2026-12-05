@@ -56,7 +56,7 @@ inline bool testIdentity() noexcept {
 inline void compatibilityPreRender(bool detached) noexcept {
  const auto cfg=std::atomic_load(&options);
  const auto requested=cfg->compatibilityMode;
- if(detached||!effectiveEnabled()||!compatibilityEnabled(requested)||
+ if(detached||!cfg->enabled||recoverySuspended.load(std::memory_order_acquire)||!compatibilityEnabled(requested)||
     frameCompatibility.load()!=requested||!testIdentity())return;
  const auto base=localBase.load(),epoch=currentEpoch.load();
  const auto tick=std::uint64_t(GetTickCount64());
@@ -74,13 +74,17 @@ inline void compatibilityPreRender(bool detached) noexcept {
  }
  bool switchRevoked=false;
  if(requested==CompatibilityMode::Native){
-  const auto read=nativecamera::sample(base);
+  const auto read=action==1?nativecamera::Decision{}:nativecamera::sample(base);
+  if(action==1)nativecamera::resetDecision();
   if(action==1||read.input==1||read.player==1){
    viewcompat::testAction=action;
    if(action==1){viewcompat::testLatch.forceAction(tick,epoch);viewcompat::publishShoulderSwitch();}
    const auto why=action==1?viewcompat::NativeReason::Action:
        read.player==1?viewcompat::NativeReason::Player:viewcompat::NativeReason::Input;
    viewcompat::publishNative(viewcompat::nativeLatch.external(why,tick,epoch));
+  }else if(read.rawVeto){
+   viewcompat::testAction=action;
+   viewcompat::publishNative(viewcompat::nativeLatch.revokeRaw(tick,epoch));
   }else if(viewcompat::shoulderRevokesFallback(shoulderEdge,wasFirst,read.input,read.player)){
    viewcompat::testAction=action;
    viewcompat::publishNative(viewcompat::nativeLatch.revokeFallback());switchRevoked=true;
@@ -197,8 +201,9 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
   const int action=readAction(entry.entity,cachedAction);
   viewcompat::Mode viewed=viewcompat::Mode::Unknown;
   if(cfg->compatibilityMode==CompatibilityMode::Native){
-   const auto read=nativecamera::sample(entry.entity);
-   viewed=viewcompat::detectNative(camera,origin,actualShoulder,action,read.input,read.player);
+   const auto read=action==1?nativecamera::Decision{}:nativecamera::sample(entry.entity);
+   if(action==1)nativecamera::resetDecision();
+   viewed=viewcompat::detectNative(camera,origin,actualShoulder,action,read.input,read.player,read.rawVeto);
   }else if(cfg->compatibilityMode==CompatibilityMode::Hybrid)
    viewed=viewcompat::detectTest(camera,origin,actualShoulder,action);
   else viewed=viewcompat::detectGuess(camera,origin,actualShoulder,action);

@@ -188,8 +188,10 @@ inline Input readInput(Profile p,bool callNative) noexcept {
   const auto base=out.object+slot*0xcc;
   std::uint8_t value=0;
   if(load(r,base+0xb1,value)&&value<=1){(slot?out.slot1:out.slot0)=int(value);out.checks|=32u<<slot;}
+#ifdef VISUAL_FPB_ACTION_DIAGNOSTIC
   for(unsigned axis=0;axis<3;++axis){float v=0;
    if(load(r,base+0xb4+axis*4,v)&&std::isfinite(v)&&std::abs(v)<100000.f)out.offsets[slot*3+axis]=v;}
+#endif
  }
  out.rawConsensus=inputtrust::consensus(out.slot0,out.slot1);
  // Observe the slot only AFTER reading verified layout data. Unknown
@@ -233,14 +235,19 @@ inline Input readInput(Profile p,bool callNative) noexcept {
 }
 inline std::atomic<int> decisionInput{-1},decisionPlayer{-1},decisionActiveSlot{-1};
 inline std::atomic<inputtrust::QueryState> decisionQueryState{inputtrust::QueryState::Invalid};
-inline std::atomic<int> decisionRaw{-1};
+inline std::atomic<int> decisionRaw{-1},decisionSlot0{-1},decisionSlot1{-1};
+inline std::atomic<bool> decisionRawVeto{false};
 inline std::atomic<unsigned> decisionChecks{0};
 inline std::atomic<const char*> decisionInputReason{"not-sampled"};
-inline void resetDecision() noexcept {decisionInput=-1;decisionPlayer=-1;decisionActiveSlot=-1;decisionChecks=0;decisionRaw=-1;decisionQueryState=inputtrust::QueryState::Invalid;decisionInputReason="not-sampled";}
-struct Decision {int input=-1,player=-1;};
+inline void resetDecision() noexcept {decisionInput=-1;decisionPlayer=-1;decisionActiveSlot=-1;decisionChecks=0;decisionRaw=-1;decisionSlot0=-1;decisionSlot1=-1;decisionRawVeto=false;decisionQueryState=inputtrust::QueryState::Invalid;decisionInputReason="not-sampled";}
+struct Decision {int input=-1,player=-1;bool rawVeto=false;};
 inline Decision sample(std::uint32_t entity,bool callNative=true) noexcept {
- auto p=profile(entity,true);auto i=readInput(p,callNative);auto player=readPlayer(p,entity);
+ auto p=profile(entity,true);auto player=readPlayer(p,entity);
+ if(player.external==1){resetDecision();decisionPlayer=1;return {-1,1,false};}
+ auto i=readInput(p,callNative);
  decisionInput=i.result;decisionPlayer=player.external;decisionInputReason=i.reason;decisionChecks=i.checks;decisionActiveSlot=i.activeSlot;decisionRaw=i.rawConsensus;decisionQueryState=i.queryState;
- return {i.result,player.external};
+ const bool veto=inputtrust::rawVeto(i.result,i.slot0,i.slot1,i.activeSlot);
+ decisionSlot0=i.slot0;decisionSlot1=i.slot1;decisionRawVeto=veto;
+ return {i.result,player.external,veto};
 }
 } // namespace visual::firstperson::nativecamera

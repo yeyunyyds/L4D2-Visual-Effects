@@ -74,12 +74,15 @@ void shutdownFromEngine();
 class Plugin final:public IL4NPlugin {
  std::atomic<bool> stopStarted{false};HANDLE worker=nullptr;
  void connect(){visual::lifetime::Guard guard;if(!guard)return;source_camera::shutdownListener=shutdownFromEngine;source_camera::logger=note;source_camera::frameListener=onFrame;source_camera::captureDemand=cameraCaptureNeeded;
-#ifdef VISUAL_FPB_ACTION_DIAGNOSTIC
  source_camera::actionPreRender=+[]{
    visual::lifetime::Guard guard;if(!guard)return;
    visual::firstperson::compatibilityPreRender(visual::freecamera::requested.load(std::memory_order_acquire));
+#ifdef VISUAL_FPB_ACTION_DIAGNOSTIC
    visual::firstperson::actiondiag::pre();
- };visual::render::actionDrawObserver=visual::firstperson::actiondiag::draw;
+#endif
+ };
+#ifdef VISUAL_FPB_ACTION_DIAGNOSTIC
+ visual::render::actionDrawObserver=visual::firstperson::actiondiag::draw;
 #endif
  if(!source_camera::clientModule)source_camera::clientModule=GetModuleHandleW(L"client.dll");if(!source_camera::engineModule)source_camera::engineModule=GetModuleHandleW(L"engine.dll");source_camera::connect();visual::render::connect();}
  // Periodic per-target and interface snapshots are DEBUG-only; INFO events stay active.
@@ -141,8 +144,9 @@ public:
   if(visual::lifetime::callbacks.load()){note("Visual shutdown deferred: callbacks in flight; module retained");stopStarted=false;return;}
   if(!visual::hudruntime::disconnect()){note("Visual shutdown deferred: Present Broker transaction active");stopStarted=false;return;}
   visual::features::host().quiesce();visual::features::host().stop();visual::features::disconnectRender();source_entities::combatRequested=false;visual::modelpath::apply(false);visual::hudruntime::stop();visual::render::stop();source_entities::browseRequested=false;source_camera::shutdownListener=nullptr;source_camera::stop();
+  source_camera::actionPreRender=nullptr;
  #ifdef VISUAL_FPB_ACTION_DIAGNOSTIC
-  source_camera::actionPreRender=nullptr;visual::render::actionDrawObserver=nullptr;visual::firstperson::actiondiag::flush(true);
+  visual::render::actionDrawObserver=nullptr;visual::firstperson::actiondiag::flush(true);
  #endif
   note("Visual shutdown complete");
  }

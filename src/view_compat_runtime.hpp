@@ -169,7 +169,7 @@ inline void publishNative(Mode resolved) noexcept {
  }
 }
 inline Mode detectNative(const dango::GameCameraFrame& camera,const std::optional<dango::Vec3>& origin,
-                         const std::optional<bool>& shoulder,int action,int input,int player) noexcept {
+                         const std::optional<bool>& shoulder,int action,int input,int player,bool rawVeto=false) noexcept {
  dango::CameraPose pose{};Observation geo{};
  // Native requires a valid camera and verified local identity (caller), not
  // a usable origin. Geometry/origin is required only for Hybrid fallback.
@@ -182,7 +182,7 @@ inline Mode detectNative(const dango::GameCameraFrame& camera,const std::optiona
  // Keep Hybrid warm without publishing it or disturbing native confirmation.
  const auto hybrid=testLatch.update(action,shoulderValue.load(),geo,geoValid,camera.tick,camera.epoch,true,mode.load()==Mode::First);
  publishShoulderSwitch();testReason=testLatch.reason;
- const auto resolved=nativeLatch.update(action,input,player,hybrid,geo,cameraValid,camera.tick,camera.epoch);
+ const auto resolved=nativeLatch.update(action,input,player,hybrid,geo,cameraValid,camera.tick,camera.epoch,rawVeto);
  publishNative(resolved);return resolved;
 }
 } // namespace visual::viewcompat

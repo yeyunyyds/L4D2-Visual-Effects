@@ -47,4 +47,11 @@ int main(){
  assert(r.bSlot[0]==Mode::Third&&r.bSlot[1]==Mode::First);
  assert(r.cSlot[0]==Mode::Third&&r.cSlot[1]==Mode::First);
  assert(r.b==Mode::First); // consensus unknown: ordinary Hybrid fallback
+ // Raw positives are fallback-only; invalid or zero never authorize.
+ using visual::firstperson::inputtrust::rawVeto;
+ assert(rawVeto(-1,1,0));assert(rawVeto(-1,1,1));
+ assert(!rawVeto(-1,0,0));assert(!rawVeto(-1,0,1));
+ assert(!rawVeto(-1,1,-1));assert(!rawVeto(0,1,1));
+ assert(!rawVeto(1,1,1));assert(!rawVeto(-1,1,0,1));
+ assert(rawVeto(-1,0,1,1));
 }
