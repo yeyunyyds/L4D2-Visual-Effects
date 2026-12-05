@@ -40,7 +40,7 @@ FreeCamera 不切换游戏的第三人称模式。FPB 若同时开启，会保�
 
 目前在同一现有 CreateMove Hook 中识别并处理这些临时命令，将鼠标 X/Y 增量纳入队列，同时照常锁定人物方向；正常网络命令也继续工作。不增加 Hook 或额外鼠标插值。诊断页列出 `Server cmds / extra mouse samples / extra with input`，用于检查当前 L4D2 版本是否走该采样路径。包含 120 个采样帧、30 个网络命令和 90 个额外采样的回归测试。此修复仍需在原服务器实机确认。
 
-## 开发版：通过 hud.json 自由绑定快捷键（尚未发布）
+## 通过 hud.json 自由绑定快捷键
 
 不需要游戏内录制按键。编辑 `bin/neko/plugins/L4D2Visual/hud.json` 中的 `freeCamera`：
 
@@ -60,7 +60,7 @@ FreeCamera 不切换游戏的第三人称模式。FPB 若同时开启，会保�
 
 FreeCamera 可以通过菜单显式授权同进程 L4N 插件（例如 L4D2DangoMusic）调用版本化的 C ABI，按世界坐标控制外部镜头。用户的鼠标/键盘输入会立即让自动控制退回手动 FreeCamera，并且**不重置摄像机坐标**；没有任何键鼠操作持续 1–30 秒（默认 3 秒）后才允许外部重新接管。接口授权默认关闭。
 
-完整结构、可调用符号、返回状态、控制权仲裁及调用示例： [FREE-CAMERA-EXTERNAL-ABI.md](FREE-CAMERA-EXTERNAL-ABI.md)。实验分支使用 ABI v4：外部请求仅登记 AFK 等待，达到设定时间后才开启 FreeCamera。手动和 ABI 共用同一个开关，F6/菜单关闭会取消外部会话。GetPose 返回实际视角，外部控制期间允许有效配置快捷键退出，即使普通快捷键绑定关闭。运镜轨迹由 DangoMusic 提供。
+完整结构、可调用符号、返回状态、控制权仲裁及调用示例： [FREE-CAMERA-EXTERNAL-ABI.md](FREE-CAMERA-EXTERNAL-ABI.md)。当前版本使用 ABI v4：外部请求仅登记 AFK 等待，达到设定时间后才开启 FreeCamera。手动和 ABI 共用同一个开关，F6/菜单关闭会取消外部会话。GetPose 返回实际视角，外部控制期间允许有效配置快捷键退出，即使普通快捷键绑定关闭。运镜轨迹由 DangoMusic 提供。
 
 ## 自定义移动键
 
@@ -74,3 +74,7 @@ FreeCamera 可以通过菜单显式授权同进程 L4N 插件（例如 L4D2Dango
 ```
 
 walk 为按住生效；支持 lshift/rshift、lctrl/rctrl、lalt/ralt、capslock/caps、none（禁用该方向）。shift 表示任一 Shift，默认刻意使用 lshift。未知移动键只禁用对应动作。F6 或菜单关闭当前自由相机后保留 AFK 请求并从头计时，关闭 DangoMusic AFK 开关才停止自动请求。旁观者缺少 CreateMove 时，已授权且有效的 ABI 会话仍可通过现有渲染回调保持相机覆盖。
+
+## 文字输入兼容（v1.1.3）
+
+默认开启。经校验的 VGUI 文字输入焦点会阻止移动键误操作自由相机或打断外部 AFK 运镜；未知布局不强制拦截输入。保留手动切换与菜单行为。
