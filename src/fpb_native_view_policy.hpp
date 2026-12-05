@@ -2,6 +2,10 @@
 #include "view_compat.hpp"
 namespace visual::viewcompat {
 enum class NativeReason { Unknown, Action, Input, Player, Confirming, BothFirst, Fallback, ReturningFallback };
+// Two verified zero predicates retain direct native authority.
+inline bool shoulderRevokesFallback(bool edge,bool firstOwned,int input,int player) noexcept {
+ return edge&&firstOwned&&!(input==0&&player==0);
+}
 inline const char* nativeLabel(NativeReason r) noexcept {
  switch(r){case NativeReason::Action:return "action";case NativeReason::Input:return "input";case NativeReason::Player:return "player";
  case NativeReason::Confirming:return "confirming";case NativeReason::BothFirst:return "both-first";
@@ -18,6 +22,11 @@ struct NativeLatch {
  std::uint64_t centerSince=0,lastTick=0;
  std::uint32_t epoch=0;
  void reset() noexcept {*this=NativeLatch{};}
+ Mode revokeFallback() noexcept {
+  confirmation.reset();centered=false;
+  reason=externalHold?NativeReason::ReturningFallback:NativeReason::Fallback;
+  return committed=externalHold?Mode::Third:Mode::Unknown;
+ }
  Mode external(NativeReason why,std::uint64_t tick,std::uint32_t e) noexcept {
   if(e!=epoch||tick<lastTick)reset();
   epoch=e;lastTick=tick;externalHold=true;centered=false;
