@@ -1,0 +1,72 @@
+name: v1.1.3 RC1 production candidate
+on:
+  push:
+    branches: [release/v1.1.3-rc1]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mingw-x86:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-i686-posix
+      - name: Regression tests
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: bash scripts/test.sh
+      - name: Compile production x86 DLL
+        env:
+          CXX_X86: i686-w64-mingw32-g++-posix
+          VISUAL_FPB_ACTION_DIAGNOSTIC: "0"
+          VISUAL_PERF_DIAGNOSTICS: "0"
+          VISUAL_STRIP: "1"
+        run: bash scripts/build-mingw.sh
+      - name: Verify production binary and package
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          dll = Path('build/L4D2Visual.dll').read_bytes()
+          pe = int.from_bytes(dll[0x3c:0x40], 'little')
+          assert dll[pe:pe+4] == b'PE\x00\x00'
+          assert int.from_bytes(dll[pe+4:pe+6], 'little') == 0x14c
+          assert b'L4D2Visual 1.1.3-rc1' in dll
+          assert b'1.1.3-shoulder-transition-diagnostic' not in dll
+          assert b'FPB_INPUT_QUERY' not in dll
+          assert b'VISUAL_PERF (5s approximate' not in dll
+          assert len(dll) < 8 * 1024 * 1024, len(dll)
+          print('Production DLL bytes:', len(dll))
+          PY
+          python3 scripts/package.py
+          cd build
+          sha256sum L4D2Visual-1.1.3-rc1.zip > L4D2Visual-1.1.3-rc1.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: L4D2Visual-1.1.3-rc1
+          path: |
+            build/L4D2Visual-1.1.3-rc1.zip
+            build/L4D2Visual-1.1.3-rc1.zip.sha256
+          if-no-files-found: error
+      - name: Build native Broker smoke fixtures
+        run: bash scripts/build-present-broker-smoke.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: broker-native-smoke
+          path: build/broker-smoke/
+          if-no-files-found: error
+  native-smoke:
+    needs: mingw-x86
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: broker-native-smoke
+          path: broker-smoke
+      - name: Verify both host orders using x86 DLLs
+        shell: pwsh
+        working-directory: broker-smoke
+        run: |
+          .\present-broker-smoke.exe visual
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\present-broker-smoke.exe dango
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

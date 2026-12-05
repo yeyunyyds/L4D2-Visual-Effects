@@ -12,6 +12,7 @@
 #include "free_camera_vgui_focus.hpp"
 #include "../include/l4d2visual_camera_api.h"
 #include "module_verification.hpp"
+#include "diagnostics.hpp"
 #include "dango/source_camera.hpp"
 #include <windows.h>
 #include <atomic>
@@ -177,9 +178,9 @@ inline void refreshTextLocked(ULONGLONG at,bool demand){
  if(enabled&&(!textSampleAt||at<textSampleAt||at-textSampleAt>=8)){
   textSampleAt=at;textFocus=textProbe.sample(at);
   auto old=textInputStatus.exchange(textProbe.detail);
-  if(std::strcmp(old,textProbe.detail)!=0){
+  if(std::strcmp(old,textProbe.detail)!=0&&logging::periodicDebugEnabled()){
    char line[220]{};std::snprintf(line,sizeof(line),"FREECAM_TEXT focus=%s panel=0x%08x table=0x%08x context=%u",textProbe.detail,unsigned(textProbe.panel),unsigned(textProbe.table),textProbe.context);
-   source_camera::log(line);
+   diagnostics::debug(line);
   }
  }
  bool held=false;
@@ -190,7 +191,7 @@ inline void refreshTextLocked(ULONGLONG at,bool demand){
  const bool blocked=textGate.update(enabled,textFocus,held);
  if(textInputBlocked.exchange(blocked)!=blocked){
   camera.halt();latestInput={};dropMouseLocked();renderClock.reset();currentMovementSpeed=0.f;
-  source_camera::log(blocked?"FREECAM_TEXT blocked: preserve camera owner":"FREECAM_TEXT released");
+  if(logging::periodicDebugEnabled())diagnostics::debug(blocked?"FREECAM_TEXT blocked: preserve camera owner":"FREECAM_TEXT released");
  }
  ownerPolicy.setTextBlocked(blocked,at);
  if(!enabled){textSampleAt=0;textFocus=textinput::Focus::Unknown;textInputStatus="not sampled";}
@@ -213,7 +214,7 @@ inline external::Owner selectOwnerLocked(ULONGLONG at){
    camera.halt();
   }
   currentOwner.store(next,std::memory_order_release);
-  source_camera::log("FreeCamera owner "+std::to_string(static_cast<unsigned>(previous))+" -> "+std::to_string(static_cast<unsigned>(next)));
+  if(logging::periodicDebugEnabled())diagnostics::debug("FreeCamera owner "+std::to_string(static_cast<unsigned>(previous))+" -> "+std::to_string(static_cast<unsigned>(next)));
  }
  requested.store(ownerPolicy.on,std::memory_order_release);
  externalSession.store(ownerPolicy.desired,std::memory_order_release);

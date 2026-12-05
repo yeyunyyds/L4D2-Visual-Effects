@@ -11,7 +11,7 @@ root = Path(__file__).resolve().parents[1]
 binary = root / "build/L4D2Visual.dll"
 if not binary.is_file():
     raise SystemExit("Build the DLL first")
-output = root / "build/L4D2Visual-1.1.3-shoulder-transition-diagnostic.zip"
+output = root / "build/L4D2Visual-1.1.3-rc1.zip"
 
 files = {
     "bin/neko/plugins/L4D2Visual/hud.json": root / "defaults/hud.default.json",
@@ -37,7 +37,7 @@ except (OSError, subprocess.CalledProcessError):
     revision = "source archive"
 
 readme += "\nSource commit: " + revision + "\n"
-readme += "\nNATIVE INPUT + PRESENT BROKER DIAGNOSTIC: replace only the DLL, keep hud.json; modes Off/Guess/Hybrid/Native. Use matching DangoMusic Broker V1 for shared transactions. Return both logs if present.\n"
+readme += "\nv1.1.3-rc1 candidate, not a published release. Replace only the DLL, keep hud.json; modes Off/Guess/Hybrid/Native. Use matching DangoMusic Broker V1 for shared transactions. Info is default; enable Debug for bounded support logs.\n"
 readme += "\n---\n\n# 版权声明和许可证原文 / Legal notices and licenses\n"
 readme += (
     "\nThe full licenses and third-party attribution are preserved here "

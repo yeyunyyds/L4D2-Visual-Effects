@@ -1,6 +1,6 @@
 #pragma once
-// Logging policy is intentionally separate from the file writer: INFO event
-// messages always use diagnostics::write; DEBUG enables periodic snapshots.
+// INFO retains lifecycle and failure events. DEBUG adds bounded support
+// snapshots and detailed transitions; debug producers gate formatting.
 #include <atomic>
 #include <string>
 

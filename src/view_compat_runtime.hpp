@@ -6,6 +6,7 @@
 #include "fpb_test_view_policy.hpp"
 #include "fpb_native_view_policy.hpp"
 #include "module_verification.hpp"
+#include "diagnostics.hpp"
 #include "dango/source_entities.hpp"
 #include <atomic>
 #include <optional>
@@ -104,11 +105,12 @@ inline Mode detectAndCommit(const dango::GameCameraFrame& camera,
  if(resolved!=previous){
   mode.store(resolved,std::memory_order_release);
   generation.fetch_add(1,std::memory_order_acq_rel);
-  char info[256]{};
-  std::snprintf(info,sizeof(info),"FPB view committed: %s (sample=%s shoulder=%d xy=%d eyeZ=%d)",
-   label(resolved),label(evidence.evidence),shoulderValue.load(),
-   horizontalUnits.load(),eyeHeightUnits.load());
-  source_camera::log(info);
+  if(logging::periodicDebugEnabled()){
+   char info[200]{};
+   std::snprintf(info,sizeof(info),"FPB_VIEW view=%s sample=%s shoulder=%d xy=%d eyeZ=%d",
+    label(resolved),label(evidence.evidence),shoulderValue.load(),horizontalUnits.load(),eyeHeightUnits.load());
+   diagnostics::debug(info);
+  }
  }
  return resolved;
 }
@@ -117,10 +119,10 @@ inline void publishTest(Mode resolved) noexcept {
  enteringFirst=false; // no provisional cosmetics while action return is pending
  auto old=testReason.exchange(testLatch.reason);
  if(previous!=resolved)generation.fetch_add(1,std::memory_order_acq_rel);
- if(previous!=resolved||old!=testLatch.reason){
+ if((previous!=resolved||old!=testLatch.reason)&&logging::periodicDebugEnabled()){
   char line[200]{};std::snprintf(line,sizeof(line),"FPB_TEST view=%s reason=%s action=%d shoulder=%d xy=%d eyeZ=%d",
    label(resolved),testLabel(testLatch.reason),testAction.load(),shoulderValue.load(),horizontalUnits.load(),eyeHeightUnits.load());
-  source_camera::log(line);
+  diagnostics::debug(line);
  }
 }
 inline Mode detectTest(const dango::GameCameraFrame& camera,const std::optional<dango::Vec3>& origin,
@@ -163,9 +165,11 @@ inline void publishNative(Mode resolved) noexcept {
  const auto old=nativeReason.exchange(nativeLatch.reason);
  if(previous!=resolved||old!=nativeLatch.reason){
   generation.fetch_add(1,std::memory_order_acq_rel);
-  char line[160]{};
-  std::snprintf(line,sizeof(line),"FPB_NATIVE view=%s reason=%s action=%d",label(resolved),nativeLabel(nativeLatch.reason),testAction.load());
-  source_camera::log(line);
+  if(logging::periodicDebugEnabled()){
+   char line[160]{};
+   std::snprintf(line,sizeof(line),"FPB_NATIVE view=%s reason=%s action=%d",label(resolved),nativeLabel(nativeLatch.reason),testAction.load());
+   diagnostics::debug(line);
+  }
  }
 }
 inline Mode detectNative(const dango::GameCameraFrame& camera,const std::optional<dango::Vec3>& origin,

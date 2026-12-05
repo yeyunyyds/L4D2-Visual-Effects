@@ -2,7 +2,9 @@
 
 面向《Left 4 Dead 2》的 **Windows x86 / L4N v2** 客户端视觉效果插件。插件及 DLL 名称均为 `L4D2Visual`。
 
-**当前版本：v1.1.2。** [正式 Release](https://github.com/yeyunyyds/L4D2-Visual-Effects/releases/tag/v1.1.2)
+**候选分支：v1.1.3-rc1（尚未正式发布）。** [候选版说明](docs/releases/v1.1.3-rc1.md)
+
+**当前正式版本：v1.1.2。** [正式 Release](https://github.com/yeyunyyds/L4D2-Visual-Effects/releases/tag/v1.1.2)
 
 主线 v1.1.2 整合性能与 FPB 稳定性修复，详见 [更新日志](docs/releases/v1.1.2.md)。
 

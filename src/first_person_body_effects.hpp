@@ -110,7 +110,7 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
      "FPB_SHADOW_NATIVE frame=%llu studioFlags=0x%x",
      static_cast<unsigned long long>(source_camera::renderBegins.load()),
      static_cast<unsigned>(studioFlags));
-    source_camera::log(line);lastShadowLog=now;
+    diagnostics::debug(line);lastShadowLog=now;
    }
   }
   original(bones,origin);return;
@@ -241,7 +241,7 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
       static_cast<unsigned long long>(source_camera::renderBegins.load()),
       double(measured.view.horizontal),double(measured.view.eyeHeight),
       unsigned(studio->checksum));
-   source_camera::log(line);lastSecondaryTrace=wallNow;
+   diagnostics::debug(line);lastSecondaryTrace=wallNow;
   }
   // Keep the original studio pass intact; never suppress shadow/color draws
   // until their flags have been independently verified on this build.
@@ -295,7 +295,7 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
        state==2?"FPB_CAMERA_GAP: camera unavailable, native cosmetics fallback":
        state==3?"FPB_CAMERA_GAP: Studio pose invalid, original bones kept":
                  "FPB_CAMERA_GAP: camera unavailable, compatibility disabled";
-   source_camera::log(message);
+   diagnostics::debug(message);
    cameraLogState=state;
   }
  }

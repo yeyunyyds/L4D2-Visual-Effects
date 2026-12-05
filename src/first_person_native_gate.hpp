@@ -8,6 +8,7 @@
 #include "first_person_body_patch.hpp"
 #include "first_person_native_gate_policy.hpp"
 #include "module_verification.hpp"
+#include "diagnostics.hpp"
 namespace visual::firstperson::native {
 inline std::atomic<bool> active{false},faulted{false},restoredVerified{true};
 inline std::atomic<gatepolicy::Phase> phase{gatepolicy::Phase::Clean};
@@ -113,8 +114,7 @@ inline bool patch(bool enable) noexcept {
  active=enable;restoredVerified=!enable;
  if(enable){++enables;}else{owner=nullptr;++restores;}
  state=enable?u8"原生 DrawModel 分支已放行":u8"原生 DrawModel 字节已验证恢复";
- source_camera::log(enable?"FPB: native local draw gate opened (+0)":
-                           "FPB: native local draw gate restored (+0x13)");
+ if(logging::periodicDebugEnabled())diagnostics::debug(enable?"FPB_GATE opened":"FPB_GATE restored");
  return true;
 }
 inline bool disable() noexcept {

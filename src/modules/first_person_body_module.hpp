@@ -164,12 +164,34 @@ inline modules::Module create(){
    next(context,transformed,adjusted);
   });
  };
- m.diagnostics=[] {return "body="+std::to_string(std::atomic_load(&firstperson::options)->enabled)+
-  " view="+std::string(viewcompat::label(viewcompat::mode.load()))+
-  " native="+std::to_string(firstperson::native::active.load())+
-  " worldBody="+std::to_string(firstperson::worldBodyActive.load())+
-  " aligned="+std::to_string(firstperson::effects::dynamicApplied.load())+
-  " rejected="+std::to_string(firstperson::effects::dynamicRejected.load());};
+ m.diagnostics=[] {
+  const auto cfg=std::atomic_load(&firstperson::options);
+  std::string result=" body="+std::to_string(cfg->enabled)+
+   " compat="+firstperson::compatibilityLabel(cfg->compatibilityMode)+
+   " view="+viewcompat::label(viewcompat::mode.load())+
+   " action="+std::to_string(viewcompat::testAction.load())+
+   " shoulder="+std::to_string(viewcompat::shoulderValue.load())+
+   " gate="+std::to_string(firstperson::native::active.load())+
+   " gateFailures="+std::to_string(firstperson::native::failures.load())+
+   " identity="+std::to_string(firstperson::validatedLocal.load())+
+   " recognized="+std::to_string(bool(firstperson::effects::activeModel()))+
+   " matches="+std::to_string(firstperson::effects::matched.load())+
+   " shifted="+std::to_string(firstperson::effects::shifted.load())+
+   " aligned="+std::to_string(firstperson::effects::dynamicApplied.load())+
+   " rejected="+std::to_string(firstperson::effects::dynamicRejected.load())+
+   " suspended="+std::to_string(firstperson::recoverySuspended.load())+
+   " dynamic="+firstperson::effects::dynamicSource.load();
+  if(cfg->enabled&&firstperson::nativePolicy(cfg->compatibilityMode)){
+   using namespace firstperson::nativecamera;
+   result+=" nativeReason="+std::string(viewcompat::nativeLabel(viewcompat::nativeReason.load()))+
+    " input="+std::to_string(decisionInput.load())+" player="+std::to_string(decisionPlayer.load())+
+    " slots="+std::to_string(decisionSlot0.load())+"/"+std::to_string(decisionSlot1.load())+
+    " activeSlot="+std::to_string(decisionActiveSlot.load())+" rawVeto="+std::to_string(decisionRawVeto.load())+
+    " query="+firstperson::inputtrust::label(decisionQueryState.load())+
+    " inputReason="+decisionInputReason.load();
+  }
+  return result;
+ };
  m.quiesce=[] {firstperson::native::disable();};
  m.stop=[] {firstperson::stop();};
  return m;

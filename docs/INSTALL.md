@@ -1,6 +1,10 @@
 # L4D2Visual 安装说明
 
-## 版本：v1.1.2
+## 候选版本：v1.1.3-rc1
+
+候选安装包从本分支 GitHub Actions 下载，不是正式 Release。完全退出游戏后仅替换 DLL、保留旧 hud.json；新安装可使用包内默认配置。日志 Info/Debug 各自按运行设置生效，单文件轮转阈值 4 MiB，保留当前与上一份。
+
+## 当前正式版本：v1.1.2
 
 下载：[L4D2Visual v1.1.2 正式 Release](https://github.com/yeyunyyds/L4D2-Visual-Effects/releases/tag/v1.1.2)。正式安装包为 `L4D2Visual-1.1.2.zip`；配套提供相同源码提交的源码包与两个 SHA-256 校验文件。历史 [v0.8.0](https://github.com/yeyunyyds/L4D2-Visual-Effects/releases/tag/v0.8.0) 保留。
 

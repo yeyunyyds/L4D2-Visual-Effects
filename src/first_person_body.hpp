@@ -104,7 +104,8 @@ inline void compatibilityPreRender(bool detached) noexcept {
  const bool restored=native::disable();
  if(switchRevoked){
   status=restored?u8"视角切换保护：原生门控已恢复":native::state.load();
-  source_camera::log(restored?"FPB_SHOULDER_SWITCH pre-revoked restored=1":"FPB_SHOULDER_SWITCH pre-revoked restored=0");
+  if(!restored)source_camera::log("FPB_SHOULDER_SWITCH pre-restore failed");
+  else if(logging::periodicDebugEnabled())diagnostics::debug("FPB_SHOULDER_SWITCH pre-restore verified");
  }
 }
 inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequested=false,bool forceWorldBody=false) noexcept {
