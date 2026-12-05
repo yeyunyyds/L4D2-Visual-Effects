@@ -23,8 +23,8 @@ jobs:
       - run: python3 scripts/package.py
       - uses: actions/upload-artifact@v4
         with:
-          name: L4D2Visual-1.1.3-native-input-diagnostic
-          path: build/L4D2Visual-1.1.3-native-input-diagnostic.zip
+          name: L4D2Visual-1.1.3-shoulder-transition-diagnostic
+          path: build/L4D2Visual-1.1.3-shoulder-transition-diagnostic.zip
           if-no-files-found: error
       - name: Build native Broker smoke fixtures
         run: bash scripts/build-present-broker-smoke.sh
