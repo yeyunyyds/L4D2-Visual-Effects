@@ -61,23 +61,47 @@ inline void compatibilityPreRender(bool detached) noexcept {
  const auto base=localBase.load(),epoch=currentEpoch.load();
  const auto tick=std::uint64_t(GetTickCount64());
  const int action=readAction(base,actionOffset.load());
+ const bool wasFirst=viewcompat::mode.load(std::memory_order_acquire)==viewcompat::Mode::First;
+ bool shoulderEdge=false;
+ if(compositePolicy(requested)){
+  const auto shoulder=viewcompat::readShoulder();
+  const int value=shoulder?int(*shoulder):-1;
+  shoulderEdge=viewcompat::testLatch.observeShoulder(value,tick,epoch,wasFirst);
+  if(shoulderEdge){
+   viewcompat::shoulderValue=value;viewcompat::publishShoulderSwitch();
+   if(requested==CompatibilityMode::Native)viewcompat::testReason=viewcompat::testLatch.reason;
+  }
+ }
+ bool switchRevoked=false;
  if(requested==CompatibilityMode::Native){
   const auto read=nativecamera::sample(base);
-  if(action!=1&&read.input!=1&&read.player!=1)return;
-  viewcompat::testAction=action;
-  if(action==1)viewcompat::testLatch.forceAction(tick,epoch);
-  const auto why=action==1?viewcompat::NativeReason::Action:
-      read.player==1?viewcompat::NativeReason::Player:viewcompat::NativeReason::Input;
-  viewcompat::publishNative(viewcompat::nativeLatch.external(why,tick,epoch));
- }else{
-  if(action!=1)return;
+  if(action==1||read.input==1||read.player==1){
+   viewcompat::testAction=action;
+   if(action==1){viewcompat::testLatch.forceAction(tick,epoch);viewcompat::publishShoulderSwitch();}
+   const auto why=action==1?viewcompat::NativeReason::Action:
+       read.player==1?viewcompat::NativeReason::Player:viewcompat::NativeReason::Input;
+   viewcompat::publishNative(viewcompat::nativeLatch.external(why,tick,epoch));
+  }else if(viewcompat::shoulderRevokesFallback(shoulderEdge,wasFirst,read.input,read.player)){
+   viewcompat::testAction=action;
+   viewcompat::publishNative(viewcompat::nativeLatch.revokeFallback());switchRevoked=true;
+  }else return;
+ }else if(action==1){
   viewcompat::testAction=1;
   const auto m=viewcompat::testLatch.forceAction(tick,epoch);
   if(requested==CompatibilityMode::Guess)viewcompat::guessActionBlocked=true;
+  else viewcompat::publishShoulderSwitch();
   viewcompat::publishTest(m);
- }
+ }else if(requested==CompatibilityMode::Hybrid&&shoulderEdge&&wasFirst){
+  viewcompat::testAction=action;
+  viewcompat::publishTest(viewcompat::Mode::Unknown);switchRevoked=true;
+ }else return;
+ // Revoke the draw plan before attempting the verified restore.
  frameDrawPath=presentation::Path::Native;
- native::disable();
+ const bool restored=native::disable();
+ if(switchRevoked){
+  status=restored?u8"视角切换保护：原生门控已恢复":native::state.load();
+  source_camera::log(restored?"FPB_SHOULDER_SWITCH pre-revoked restored=1":"FPB_SHOULDER_SWITCH pre-revoked restored=0");
+ }
 }
 inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequested=false,bool forceWorldBody=false) noexcept {
  // Reset the first-/third-person evidence on BOTH F6 edges. The detached

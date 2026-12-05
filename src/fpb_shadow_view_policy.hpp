@@ -32,7 +32,7 @@ struct Policy {
   Result r;
   r.raw=inputtrust::binary(raw)?raw:-1;
   r.guarded=guardedRaw(r.raw,geo,geometryValid);
-  r.d=hybrid.update(action,shoulder,geo,geometryValid,tick,epoch);
+  r.d=hybrid.update(action,shoulder,geo,geometryValid,tick,epoch,true);
   r.b=rawNative.update(action,r.raw,player,r.d,geo,cameraValid,tick,epoch);
   r.c=geometryNative.update(action,r.guarded,player,r.d,geo,cameraValid,tick,epoch);
   r.bReason=rawNative.reason;r.cReason=geometryNative.reason;r.dReason=hybrid.reason;

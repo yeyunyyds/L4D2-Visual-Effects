@@ -26,9 +26,14 @@ inline std::atomic<NativeReason> nativeReason{NativeReason::Unknown};
 inline std::atomic<bool> guessActionBlocked{false};
 inline std::atomic<TestReason> testReason{TestReason::Unverified};
 inline std::atomic<int> testAction{-1};
+inline std::atomic<bool> shoulderSwitchPending{false};
+inline std::atomic<unsigned> shoulderSwitchEdges{0};
+inline void publishShoulderSwitch() noexcept {
+ shoulderSwitchPending=testLatch.shoulderPending;shoulderSwitchEdges=testLatch.shoulderEdges;
+}
 inline CameraLatch latch{}; // Game-thread only: never modified from Studio draw.
 inline void reset() noexcept {
- latch.reset();testLatch.reset();nativeLatch.reset();nativeReason=NativeReason::Unknown;guessActionBlocked=false;testReason=TestReason::Unverified;testAction=-1;enteringFirst=false;
+ latch.reset();testLatch.reset();nativeLatch.reset();publishShoulderSwitch();nativeReason=NativeReason::Unknown;guessActionBlocked=false;testReason=TestReason::Unverified;testAction=-1;enteringFirst=false;
  if(mode.exchange(Mode::Unknown,std::memory_order_acq_rel)!=Mode::Unknown)
   generation.fetch_add(1,std::memory_order_acq_rel);
  status="View mode unverified";
@@ -126,8 +131,8 @@ inline Mode detectTest(const dango::GameCameraFrame& camera,const std::optional<
  shoulderValue=shoulder?int(*shoulder):-1;testAction=action;
  horizontalUnits=std::isfinite(geo.horizontal)?int(geo.horizontal):-1;
  eyeHeightUnits=std::isfinite(geo.eyeHeight)?int(geo.eyeHeight):-1;
- const auto resolved=testLatch.update(action,shoulderValue.load(),geo,valid,camera.tick,camera.epoch);
- publishTest(resolved);return resolved;
+ const auto resolved=testLatch.update(action,shoulderValue.load(),geo,valid,camera.tick,camera.epoch,true);
+ publishShoulderSwitch();publishTest(resolved);return resolved;
 }
 inline Mode detectGuess(const dango::GameCameraFrame& camera,const std::optional<dango::Vec3>& origin,
                         const std::optional<bool>& shoulder,int action) noexcept {
@@ -175,8 +180,8 @@ inline Mode detectNative(const dango::GameCameraFrame& camera,const std::optiona
  horizontalUnits=std::isfinite(geo.horizontal)?int(geo.horizontal):-1;
  eyeHeightUnits=std::isfinite(geo.eyeHeight)?int(geo.eyeHeight):-1;
  // Keep Hybrid warm without publishing it or disturbing native confirmation.
- const auto hybrid=testLatch.update(action,shoulderValue.load(),geo,geoValid,camera.tick,camera.epoch);
- testReason=testLatch.reason;
+ const auto hybrid=testLatch.update(action,shoulderValue.load(),geo,geoValid,camera.tick,camera.epoch,true,mode.load()==Mode::First);
+ publishShoulderSwitch();testReason=testLatch.reason;
  const auto resolved=nativeLatch.update(action,input,player,hybrid,geo,cameraValid,camera.tick,camera.epoch);
  publishNative(resolved);return resolved;
 }
