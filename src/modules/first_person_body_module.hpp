@@ -149,8 +149,7 @@ inline modules::Module create(){
   firstperson::onFrame(frame,detached,detached&&freecamera::externalSession.load()&&freecamera::bodyClear.load(),render::bound.load());
   firstperson::recovery::afterFrame(frame,detached);
  };
- // At this point the shared Studio pipeline has already applied any entity
- // deformation. First-person effects decorate the FINAL draw only.
+ // First-person effects decorate the final native draw only.
  m.studioDraw=[](const void* info,Matrix3x4* bones,const dango::Vec3& origin,
                   int studioFlags,void* context,modules::StudioNext next){
   // No model metadata, pointer reads or pose processing while FPB is off.

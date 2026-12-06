@@ -34,27 +34,6 @@
     "warnFill": false,
     "occludeHud": true
   },
-  "proximityStretch": {
-    "enabled": false,
-    "includeCommon": false
-  },
-  "entitySelection": {
-    "all": false
-  },
-  "boneLimit": 128,
-  "renderCompatibility": true,
-  "entityTransform": {
-    "enabled": false,
-    "studioOnly": false,
-    "all": {
-      "enabled": false,
-      "size": 1,
-      "x": 1,
-      "y": 1,
-      "z": 1
-    },
-    "rules": {}
-  },
   "tankRockPrediction": {
     "enabled": false,
     "trajectory": true,

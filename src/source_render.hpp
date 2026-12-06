@@ -5,15 +5,9 @@
 #include <map>
 #include <mutex>
 #include "dango/source_entities.hpp"
-#include "render_contract.hpp"
 #include "studio_pose.hpp"
 #include "studio_cache.hpp"
 #include "studio_draw_context.hpp"
-#include "target_identity.hpp"
-#include "target_index.hpp"
-#include "entity_selection.hpp"
-#include "proximity.hpp"
-#include "render_settings.hpp"
 #include <unordered_map>
 #include "render_profile.hpp"
 #include "module_verification.hpp"
@@ -37,25 +31,10 @@ inline EngineDraw engineOriginal=nullptr;
 inline StudioDraw studioOriginal=nullptr;
 inline void** engineTable=nullptr;
 inline void** studioTable=nullptr;
-inline std::atomic<bool> enabled{false},bound{false};
-inline std::atomic<unsigned> boneLimit{128};
-inline std::atomic<bool> compatibility{true};
-inline std::shared_ptr<const EntitySelection> selection=std::make_shared<const EntitySelection>();
-inline std::shared_ptr<const ProximitySettings> proximity=std::make_shared<const ProximitySettings>();
-inline std::atomic<bool> proximityActive{false};
-inline std::atomic<unsigned> proximityCount{0},proximitySources{0};
-inline std::shared_ptr<const ProximityResult> proximityTargets=std::make_shared<const ProximityResult>();
-inline std::shared_ptr<const AnimationSettings> animation=std::make_shared<const AnimationSettings>();
-inline std::atomic<ULONGLONG> startedAt{0};
-inline std::atomic<unsigned long> drawn{0},rejected{0};
-inline std::atomic<unsigned long> engineCalls{0},identified{0},studioCalls{0};
-inline std::atomic<const char*> identifyReason{"No target draw yet"},poseReason{"No associated studio draw yet"};
+inline std::atomic<bool> bound{false};
+inline std::atomic<unsigned long> engineCalls{0},studioCalls{0};
 inline std::atomic<const char*> status{"Waiting for game modules"};
-using PoseModifier=bool(*)(std::uint32_t,std::uint32_t,const Matrix3x4*,const Vec3&,Matrix3x4*,unsigned,unsigned&);
-inline std::atomic<PoseModifier> poseModifier{nullptr};
-inline std::atomic<bool(*)(std::uint32_t)> poseCandidate{nullptr};
-// Studio draw decoration follows all existing pose modifiers, and never changes
-// the shared render implementation's dependency on feature modules.
+// Draw-only decoration: the original game bone cache is never modified.
 using StudioNext=void(*)(void*,Matrix3x4*,const Vec3&);
 using StudioDecorator=void(*)(const void*,Matrix3x4*,const Vec3&,int,void*,StudioNext);
 inline std::atomic<StudioDecorator> studioDecorator{nullptr};
@@ -64,9 +43,6 @@ inline std::atomic<void(*)(const void*,int,bool)> actionDrawObserver{nullptr};
 #endif
 inline HMODULE studioModule=nullptr;
 inline std::atomic<const char*> studioProfile{u8"尚未匹配"};
-struct Context {bool valid=false;DrawIdentity identity{};std::uint32_t header{},renderable{};std::uint64_t age{};int classId=-1;};
-inline thread_local Context* context=nullptr;
-
 template<std::size_t N> bool samples(HMODULE module,const profile::Sample(&list)[N]) {
     for(const auto& sample:list) {
         const auto p=reinterpret_cast<const unsigned char*>(module)+sample.rva;
@@ -84,135 +60,6 @@ inline bool patch(void** table,unsigned slot,void* expected,void* replacement) {
     DWORD ignored{};VirtualProtect(table+slot,sizeof(void*),previous,&ignored);
     return actual==expected;
 }
-struct IndexedFrame {
- std::shared_ptr<const source_entities::Frame> frame;
- TargetIndex<source_entities::Frame,source_entities::profile::MaxNetworked> index;
- std::unordered_map<std::uint32_t,source_entities::ClassInfo> classes;
- std::shared_ptr<const EntitySelection> selected;
- std::shared_ptr<const ProximitySettings> experiment;
- std::shared_ptr<const ProximityResult> spatial;
- void update(std::shared_ptr<const source_entities::Frame> next){
-  auto options=std::atomic_load(&selection);
-  auto settings=std::atomic_load(&proximity);auto targets=std::atomic_load(&proximityTargets);
-  if(frame==next && selected==options && experiment==settings && spatial==targets)return;
-  if(frame!=next)classes.clear();
-  frame=std::move(next);selected=std::move(options);experiment=std::move(settings);spatial=std::move(targets);
-  const bool spatialReady=spatial->epoch==frame->epoch&&spatial->tick==frame->tick&&spatial->options==experiment;
-  auto object=std::uint32_t(reinterpret_cast<std::uintptr_t>(source_camera::clientModule))+source_entities::profile::Object;
-  auto entries=std::uint32_t(std::int64_t(object)+source_entities::profile::EntryBaseDelta);
-  index.rebuild(*frame,[&](unsigned i){source_entities::wire::Entry entry{};
-   if(!source_entities::wire::load(source_entities::reader,entries+i*sizeof(entry),entry))entry={};return entry;},
-   [&](const auto& r){return (!experiment->enabled||spatialReady)&&selectedForEffect(r,*selected,*experiment,*spatial);});
- }
-};
-inline thread_local IndexedFrame indexed;
-inline Context identify(const DrawState& state,const ModelInfo& info) {
-    using namespace source_entities;
-    Context result;
-    if(info.index<0 || info.index>=int(source_entities::profile::MaxNetworked) ||
-       !state.header || !state.renderable || state.renderable!=info.renderable){identifyReason.store("invalid index/header/renderable",std::memory_order_relaxed);return result;}
-    const auto camera=std::atomic_load(&source_camera::snapshot);
-    const auto frame=std::atomic_load(&snapshot);
-    const auto now=GetTickCount64();
-    if(!camera->active || camera->epoch!=frame->epoch || now<frame->tick ||
-       now-frame->tick>250){identifyReason.store("inactive camera / map epoch / stale snapshot",std::memory_order_relaxed);return result;}
-    indexed.update(frame);
-    const auto* record=indexed.index.records[info.index];
-    if(!record){identifyReason.store("snapshot lacks model identity",std::memory_order_relaxed);return result;}
-    const auto object=std::uint32_t(reinterpret_cast<std::uintptr_t>(source_camera::clientModule))+source_entities::profile::Object;
-    wire::Entry entry;std::uint32_t net{};
-    const auto entries=std::uint32_t(std::int64_t(object)+source_entities::profile::EntryBaseDelta);
-    if(!wire::load(reader,entries+info.index*sizeof(entry),entry)||!entry.entity||
-       !wire::load(reader,object+source_entities::profile::CacheOffset+info.index*8,net)||!net){identifyReason.store("entity entry or networkable unreadable",std::memory_order_relaxed);return result;}
-    const auto handle=wire::handle(info.index,entry.serial);
-    if(!handle){identifyReason.store("invalid handle",std::memory_order_relaxed);return result;}
-    if(record->handle!=*handle){identifyReason.store("current entity serial mismatch",std::memory_order_relaxed);return result;}
-    // Decode the profiled tiny getters; do not execute entity virtual methods.
-    std::uint32_t getter{};
-    auto base=drawcontext::resolveBase(state.renderable);
-    if(!base || *base!=entry.entity){identifyReason.store("renderable getter does not map to entity base",std::memory_order_relaxed);return result;}
-    if(!method(net,source_entities::profile::DormantSlot,getter)){identifyReason.store("dormancy getter unavailable",std::memory_order_relaxed);return result;}
-    auto dormant=wire::byteGetter(reader,getter,net);
-    if(!dormant || *dormant){identifyReason.store("dormant or unknown dormancy",std::memory_order_relaxed);return result;}
-    auto address=classAddress(net);if(!address){identifyReason.store("class getter unavailable",std::memory_order_relaxed);return result;}
-    auto known=indexed.classes.find(*address);
-    if(known==indexed.classes.end())known=indexed.classes.emplace(*address,readClass(*address)).first;
-    const auto& cls=known->second;
-    if(cls.name!=record->className || cls.id!=record->classId){identifyReason.store("current class mismatch",std::memory_order_relaxed);return result;}
-    if(!indexed.experiment->enabled&&survivorPlayerClass(record->className)){
-        auto team=field<int>(entry.entity,cls,"m_iTeamNum",0);
-        if(!team||!record->team||*team!=*record->team){identifyReason.store("current player team mismatch",std::memory_order_relaxed);return result;}
-        if(*team==2){auto character=field<int>(entry.entity,cls,"m_survivorCharacter",0);
-            if(!character||!record->character||*character!=*record->character){identifyReason.store("current survivor character mismatch",std::memory_order_relaxed);return result;}}
-        if(*team==3){auto zombie=field<int>(entry.entity,cls,"m_zombieClass",0);
-            if(!zombie||!record->zombieClass||*zombie!=*record->zombieClass){identifyReason.store("current special infected type mismatch",std::memory_order_relaxed);return result;}}
-    }
-    const auto model=field<std::int16_t>(entry.entity,cls,"m_nModelIndex",0);
-    if(!model || *model!=*record->modelIndex){identifyReason.store("current model index mismatch",std::memory_order_relaxed);return result;}
-    identifyReason.store("Entity matched",std::memory_order_relaxed);result.valid=true;result.identity={frame->epoch,*handle,*model};
-    result.header=state.header;result.renderable=state.renderable;
-    result.age=now-frame->tick;result.classId=record->classId;
-    return result;
-}
-// Some engine-internal/shadow paths dispatch Studio directly instead of the
-// public DrawModelExecute vtable. Match that draw's real renderable to the same
-// serial-checked raw entity entry, then reuse all identify checks.
-inline Context identifyStudio(std::uint32_t header,std::uint32_t renderable) {
-    Context empty;
-    if(!header || !renderable)return empty;
-    auto base=drawcontext::resolveBase(renderable);
-    if(!base)return empty;
-    auto frame=std::atomic_load(&source_entities::snapshot);
-    auto object=std::uint32_t(reinterpret_cast<std::uintptr_t>(source_camera::clientModule))+source_entities::profile::Object;
-    auto entries=std::uint32_t(std::int64_t(object)+source_entities::profile::EntryBaseDelta);
-    indexed.update(frame);
-    const auto found=indexed.index.bases.find(*base);
-    if(found!=indexed.index.bases.end()) {
-        const auto* r=indexed.index.records[found->second];
-        source_entities::wire::Entry entry;
-        if(r && source_entities::wire::load(source_entities::reader,entries+r->index*sizeof(entry),entry) &&
-           sameRenderableTarget(*r,entry.entity,entry.serial,*base)) {
-            DrawState state{};state.header=header;state.renderable=renderable;
-            ModelInfo info{};info.index=int(r->index);info.renderable=renderable;
-            return identify(state,info);
-        }
-    }
-    return empty;
-}
-struct TargetStats {
- std::atomic<unsigned long> accepted{0},rejected{0},direct{0};
- std::atomic<const char*> reason{"not drawn"};std::string model;int classId{},modelIndex{};std::uint32_t epoch{};
-};
-inline std::mutex targetMutex;
-inline std::map<std::uint64_t,TargetStats> targets;
-inline void targetResult(const Context& target,bool accepted,bool direct,const std::string& model) {
-    // Shared registry is only touched on the first draw of each class/model on a thread.
-    const auto key=(std::uint64_t(target.identity.epoch)<<32)|(std::uint64_t(std::uint16_t(target.classId))<<16)|std::uint16_t(target.identity.modelIndex);
-    static thread_local std::unordered_map<std::uint64_t,TargetStats*> slots;
-    auto found=slots.find(key);
-    if(found==slots.end()) {
-        std::lock_guard<std::mutex> lock(targetMutex);
-        if(targets.size()>=4096)return; // Bound diagnostic memory; rendering continues.
-        auto& stat=targets[key];stat.classId=target.classId;stat.modelIndex=target.identity.modelIndex;stat.epoch=target.identity.epoch;
-        if(stat.model.empty())stat.model=model;
-        found=slots.emplace(key,&stat).first;
-    }
-    auto& stat=*found->second;
-    if(accepted)stat.accepted.fetch_add(1,std::memory_order_relaxed);
-    else stat.rejected.fetch_add(1,std::memory_order_relaxed);
-    if(direct)stat.direct.fetch_add(1,std::memory_order_relaxed);
-    stat.reason.store(accepted?"accepted":poseReason.load(std::memory_order_relaxed),std::memory_order_relaxed);
-}
-inline std::string targetSummary() {
-    std::lock_guard<std::mutex> lock(targetMutex);std::string out;
-    for(const auto& pair:targets){const auto& s=pair.second;
-        out+=" [epoch="+std::to_string(s.epoch)+" classId="+std::to_string(s.classId)+" modelIndex="+std::to_string(s.modelIndex)+" model="+s.model+
-        " accepted="+std::to_string(s.accepted.load(std::memory_order_relaxed))+
-        " rejected="+std::to_string(s.rejected.load(std::memory_order_relaxed))+
-        " direct="+std::to_string(s.direct.load(std::memory_order_relaxed))+" reason="+s.reason.load(std::memory_order_relaxed)+"]";
-    }
-    return out;
-}
 struct StudioPassContext {
  void* self;void* results;const void* info;float* flex;float* delayed;int flags;
 #ifdef VISUAL_FPB_ACTION_DIAGNOSTIC
@@ -220,7 +67,7 @@ struct StudioPassContext {
 #endif
 };
 inline void studioPass(void* self,void* results,const void* info,Matrix3x4* bones,
-                       float* flex,float* delayed,const Vec3& origin,int flags){
+                       float* flex,float* delayed,const Vec3& origin,int flags,StudioDecorator decorate){
  StudioPassContext context{self,results,info,flex,delayed,flags
 #ifdef VISUAL_FPB_ACTION_DIAGNOSTIC
  ,bones
@@ -233,120 +80,38 @@ inline void studioPass(void* self,void* results,const void* info,Matrix3x4* bone
  #endif
   studioOriginal(c.self,c.results,c.info,nextBones,c.flex,c.delayed,nextOrigin,c.flags);
  };
- if(auto decorate=studioDecorator.load(std::memory_order_acquire))
+ if(decorate)
   decorate(info,bones,origin,flags,&context,continuation);
  else continuation(&context,bones,origin);
 }
 inline void __fastcall engineHook(void* self,void*,const DrawState& state,const ModelInfo& info,Matrix3x4* bones) {
-    visual::lifetime::Guard guard;if(!guard){engineOriginal(self,state,info,bones);return;}
-    if(!enabled.load(std::memory_order_acquire)&&
-       !modelObserver.load(std::memory_order_acquire)){
-        engineOriginal(self,state,info,bones);return;
-    }
-    engineCalls.fetch_add(1,std::memory_order_relaxed);
-    if(auto observe=modelObserver.load(std::memory_order_acquire))try{[[maybe_unused]] perf::Scope measure(perf::Metric::EngineObserve);observe(state.header,info.index,info.origin);}catch(...){}
-    Context current;
-    if(enabled.load())try{current=identify(state,info);}catch(...){rejected.fetch_add(1,std::memory_order_relaxed);}
-    if(current.valid)identified.fetch_add(1,std::memory_order_relaxed);
-    struct Scope {Context* previous;~Scope(){context=previous;}} scope{context};
-    context=&current;
-    // Keep the original engine pose intact, including hitbox/debug consumers.
-    engineOriginal(self,state,info,bones);
-}
-template<std::size_t Capacity> __declspec(noinline) void studioTargetDraw(
-    void* self,void* results,const void* info,Matrix3x4* bones,float* flex,float* delayed,
-    const Vec3& origin,int flags,Context* target,bool direct) {
-    BasicPoseCopy<Capacity> source,copy;
-    std::uint32_t header{},renderable{};
-    const StudioPose* studio=nullptr;
-    static thread_local StudioCache cache;
-    const char* studioFailure="Studio metadata rejected";bool changed=false;
-    try {
-        if(enabled.load() && (target && target->valid) && (poseReason.store("Missing draw bone pointer",std::memory_order_relaxed),bones) &&
-           drawcontext::read(info,0,header) &&
-           drawcontext::read(info,24,renderable) &&
-           (poseReason.store("Studio header/renderable context mismatch",std::memory_order_relaxed),header==target->header && renderable==target->renderable) &&
-           (poseReason.store("Studio header / bone names / hierarchy rejected",std::memory_order_relaxed), (studio=cache.find(source_entities::reader,header,target->identity.epoch,&studioFailure))) &&
-           (poseReason.store("Model exceeds selected bone limit",std::memory_order_relaxed),studio->count<=Capacity) &&
-           (poseReason.store("Bone matrix memory unreadable",std::memory_order_relaxed),readDrawPose(source_entities::reader,std::uint32_t(reinterpret_cast<std::uintptr_t>(bones)),*studio,source))) {
-            poseReason.store("Foot anchor invalid",std::memory_order_relaxed);float anchor{};
-            if(poseAnchor(*studio,source.bones.data(),anchor)) {
-                const auto elapsed=GetTickCount64()-startedAt.load();
-                auto parameters=std::atomic_load(&animation);
-                RenderInput input{target->identity,target->identity,source.bones.data(),studio->count,
-                                  anchor,elapsed,target->age,true,true,false,true,true,parameters->periodMs,parameters->minTenths,parameters->maxTenths,parameters->preset};
-                poseReason.store("Nonfinite bone matrix / draw contract rejected",std::memory_order_relaxed);changed=prepareDraw(input,copy);
-                if(changed)poseReason.store("Pose accepted",std::memory_order_relaxed);
-                if(changed)preserveFeet(*studio,source.bones.data(),copy);
-            }
-            if(!changed)rejected.fetch_add(1,std::memory_order_relaxed);
-        }
-    }catch(...){rejected.fetch_add(1,std::memory_order_relaxed);}
-    if(!changed && std::strcmp(poseReason.load(),"Studio header / bone names / hierarchy rejected")==0)poseReason.store(studioFailure,std::memory_order_relaxed);
-    static const std::string emptyModel;
-    if(enabled.load() && target && target->valid)targetResult(*target,changed,direct,studio?studio->name:emptyModel);
-    // The verified studio implementation copies non-render-arena matrices for
-    // queued draws (66e50). Our local copy survives until that copy completes.
-    studioPass(self,results,info,changed?copy.bones.data():bones,flex,delayed,origin,flags);
-    if(changed) {
-        if(drawn.fetch_add(1,std::memory_order_relaxed)==0)source_camera::log("First visual stretch submitted; original entity and bone cache untouched");
-        status="Stretch draws submitted; inspect feet and animation in game";
-    }
-}
-inline void studioCore(void* self,void*,void* results,const void* info,Matrix3x4* bones,
-                                  float* flex,float* delayed,const Vec3& origin,int flags) {
-    studioCalls.fetch_add(1,std::memory_order_relaxed);
-    if(auto observe=studioObserver.load(std::memory_order_acquire))try{
-        [[maybe_unused]] perf::Scope measure(perf::Metric::StudioObserve);
-        std::uint32_t header=0,renderable=0;
-        if(drawcontext::read(info,0,header)&&drawcontext::read(info,24,renderable))observe(header,renderable,origin);
-    }catch(...){}
-
-    if(!enabled.load()){studioPass(self,results,info,bones,flex,delayed,origin,flags);return;}
-    Context fallback;Context* target=context;bool direct=false;
-    std::uint32_t header{},renderable{};
-    try {
-        if((!target || !target->valid) &&
-           drawcontext::read(info,0,header) &&
-           drawcontext::read(info,24,renderable)) {
-            fallback=identifyStudio(header,renderable);
-            if(fallback.valid){target=&fallback;direct=true;identified.fetch_add(1,std::memory_order_relaxed);}
-        }
-    }catch(...){rejected.fetch_add(1,std::memory_order_relaxed);target=nullptr;}
-    // Ordinary props/non-target draws must not zero two 12KB pose buffers.
-    if(!target || !target->valid){studioPass(self,results,info,bones,flex,delayed,origin,flags);return;}
-    if(boneLimit.load(std::memory_order_relaxed)==256)
-        studioTargetDraw<256>(self,results,info,bones,flex,delayed,origin,flags,target,direct);
-    else studioTargetDraw<128>(self,results,info,bones,flex,delayed,origin,flags,target,direct);
-}
-
-template<unsigned Capacity> __declspec(noinline) void studioCompose(void* self,void* results,const void* info,Matrix3x4* bones,float* flex,float* delayed,const Vec3& origin,int flags,PoseModifier modifier){
- BasicPoseCopy<Capacity> copy;std::uint32_t header=0,renderable=0;unsigned count=0;
- try {if(drawcontext::read(info,0,header)&&drawcontext::read(info,24,renderable)&&modifier(header,renderable,bones,origin,copy.bones.data(),Capacity,count)&&count&&count<=Capacity)bones=copy.bones.data();}catch(...){poseReason="Entity transform rejected; native pose retained";}
- studioCore(self,nullptr,results,info,bones,flex,delayed,origin,flags);
+ visual::lifetime::Guard guard;
+ if(guard)if(auto observe=modelObserver.load(std::memory_order_acquire)){
+  engineCalls.fetch_add(1,std::memory_order_relaxed);
+  try{[[maybe_unused]] perf::Scope measure(perf::Metric::EngineObserve);observe(state.header,info.index,info.origin);}catch(...){}
+ }
+ engineOriginal(self,state,info,bones);
 }
 inline void __fastcall studioHook(void* self,void*,void* results,const void* info,Matrix3x4* bones,float* flex,float* delayed,const Vec3& origin,int flags){
- visual::lifetime::Guard guard;if(!guard){studioOriginal(self,results,info,bones,flex,delayed,origin,flags);return;}
- if(!enabled.load(std::memory_order_acquire)&&
-    !poseModifier.load(std::memory_order_acquire)&&
-    !studioObserver.load(std::memory_order_acquire)&&
-    !studioDecorator.load(std::memory_order_acquire)){
+ visual::lifetime::Guard guard;
+ if(!guard){studioOriginal(self,results,info,bones,flex,delayed,origin,flags);return;}
+ const auto observe=studioObserver.load(std::memory_order_acquire);
+ const auto decorate=studioDecorator.load(std::memory_order_acquire);
+ if(!observe&&!decorate){
 #ifdef VISUAL_FPB_ACTION_DIAGNOSTIC
   if(auto fn=actionDrawObserver.load())fn(info,flags,false);
 #endif
   studioOriginal(self,results,info,bones,flex,delayed,origin,flags);return;
  }
  perf::event(perf::Metric::DrawDispatch);
+ studioCalls.fetch_add(1,std::memory_order_relaxed);
  drawcontext::Scope drawScope(info);
- auto modifier=poseModifier.load(std::memory_order_acquire);
- if(modifier){
-  try{if(auto candidate=poseCandidate.load(std::memory_order_acquire)){
-   std::uint32_t renderable=0;
-   if(!bones||!drawcontext::read(info,24,renderable)||!candidate(renderable))modifier=nullptr;
-  }}catch(...){modifier=nullptr;}
- }
- if(!modifier){studioCore(self,nullptr,results,info,bones,flex,delayed,origin,flags);return;}
- if(boneLimit.load()==256)studioCompose<256>(self,results,info,bones,flex,delayed,origin,flags,modifier);else studioCompose<128>(self,results,info,bones,flex,delayed,origin,flags,modifier);
+ if(observe)try{
+  [[maybe_unused]] perf::Scope measure(perf::Metric::StudioObserve);
+  std::uint32_t header=0,renderable=0;
+  if(drawcontext::read(info,0,header)&&drawcontext::read(info,24,renderable))observe(header,renderable,origin);
+ }catch(...){}
+ studioPass(self,results,info,bones,flex,delayed,origin,flags,decorate);
 }
 
 inline void connect() {
@@ -400,7 +165,6 @@ inline void connect() {
     log("Visual DrawModelExecute[19] + Studio DrawModel[25] installed (offline-verified ABI; game test pending)");
 }
 inline void stop() {
-    enabled=false;
     if(engineTable && source_camera::readable(engineTable,20*4))
         patch(engineTable,19,reinterpret_cast<void*>(&engineHook),reinterpret_cast<void*>(engineOriginal));
     if(studioTable && source_camera::readable(studioTable,26*4))

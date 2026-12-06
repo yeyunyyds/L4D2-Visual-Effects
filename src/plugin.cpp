@@ -8,7 +8,6 @@
 #include <chrono>
 #include "l4n/l4n_plugin.h"
 #include "feature_composition.hpp"
-#include "model_path.hpp"
 #include "log_settings.hpp"
 #ifdef VISUAL_FPB_ACTION_DIAGNOSTIC
 #include "fpb_action_diagnostic.hpp"
@@ -31,10 +30,8 @@ bool cameraCaptureNeeded(){
     visual::freecamera::requested.load()||visual::freecamera::externalSession.load()||
     visual::firstperson::effectiveEnabled()||
     source_entities::enabled.load()||std::atomic_load(&source_entities::followRequest)->enabled)return true;
- // Every entity consumer declares its demand through the frozen host. Include
- // compatibility ownership so restoration failures are retried immediately.
- return visual::features::host().needsEntities()||visual::features::host().needsCombat()||
-        visual::modelpath::setting.owned;
+ // Every remaining entity consumer declares its demand through the frozen host.
+ return visual::features::host().needsEntities()||visual::features::host().needsCombat();
 }
 void onFrame(const dango::GameCameraFrame& frame){
  if(visual::lifetime::closing.load()){
@@ -44,7 +41,7 @@ void onFrame(const dango::GameCameraFrame& frame){
  visual::lifetime::Guard guard;if(!guard)return;
  auto& modules=visual::features::host();visual::features::prepareRender();
  source_entities::combatRequested=modules.needsCombat();
- source_entities::browseRequested=modules.needsEntities()||visual::hudruntime::hud.isOpen();
+ source_entities::browseRequested=modules.needsEntities();
  const bool localNeeded=visual::firstperson::effectiveEnabled()||(visual::freecamera::enabled()&&visual::freecamera::externalSession.load()&&visual::freecamera::bodyClear.load());
  const int localIndex=localNeeded&&frame.active?visual::localplayer::index():-1;
  source_entities::localRequestedIndex=localIndex>0?unsigned(localIndex):0;
@@ -54,7 +51,6 @@ void onFrame(const dango::GameCameraFrame& frame){
 #ifdef VISUAL_FPB_ACTION_DIAGNOSTIC
  visual::firstperson::actiondiag::post(frame);
 #endif
- visual::modelpath::apply(modules.needsCompatibility()&&visual::render::compatibility.load());
 }
 std::string buildMenu(std::uintptr_t id){
  if(id==9001)return "\"菜单\" {"+item(u8"外观设置",9000)+
@@ -97,12 +93,11 @@ class Plugin final:public IL4NPlugin {
  // Periodic per-target and interface snapshots are DEBUG-only; INFO events stay active.
  static void periodicDebug(std::string& previous,ULONGLONG& last,ULONGLONG& lastPoll,ULONGLONG now){
    if(now-lastPoll>=2000){lastPoll=now;
-   auto f=std::atomic_load(&source_entities::snapshot);std::ostringstream state;state<<"enabled="<<visual::features::host().needsCompatibility()<<" render="<<visual::render::status.load()<<" camera="<<source_camera::status()<<" entities="<<f->status<<" records="<<f->records.size()<<" modelLookup="<<f->modelLookup<<" engine="<<visual::render::engineCalls<<" studio="<<visual::render::studioCalls<<" matched="<<visual::render::identified<<" drawn="<<visual::render::drawn<<" identify="<<visual::render::identifyReason.load()<<" pose="<<visual::render::poseReason.load()<<" compatibility="<<visual::render::compatibility.load()<<" boneLimit="<<visual::render::boneLimit.load()<<" fastpath="<<visual::modelpath::current<<" periodMs="<<std::atomic_load(&visual::render::animation)->periodMs<<" HUD="<<visual::hudruntime::paintStatus.load()<<" presents="<<visual::hudruntime::presents<<" hudFrames="<<visual::hudruntime::frames<<visual::features::host().diagnostics();
-   if(now-last>=2000 && (visual::features::host().needsCompatibility()||state.str()!=previous)){visual::diagnostics::debug(state.str());for(const auto& check:f->bindingChecks)visual::diagnostics::debug("Entity binding: "+check);std::map<std::string,unsigned> inventory;
-    for(const auto& r:f->records)if(visual::eligibleRecord(r))++inventory[r.className];
-    std::string classes;for(const auto& pair:inventory)classes+=" "+pair.first+"="+std::to_string(pair.second);
-    visual::diagnostics::debug("Modeled entity inventory:"+classes);
-    visual::diagnostics::debug("Per-target draw stats:"+visual::render::targetSummary());previous=state.str();last=now;}
+   auto f=std::atomic_load(&source_entities::snapshot);std::ostringstream state;
+   state<<"render="<<visual::render::status.load()<<" camera="<<source_camera::status()<<" entities="<<f->status<<" records="<<f->records.size()<<" modelLookup="<<f->modelLookup<<" engine="<<visual::render::engineCalls<<" studio="<<visual::render::studioCalls<<" HUD="<<visual::hudruntime::paintStatus.load()<<" presents="<<visual::hudruntime::presents<<" hudFrames="<<visual::hudruntime::frames<<visual::features::host().diagnostics();
+   if(now-last>=2000 && (visual::firstperson::effectiveEnabled()||visual::features::host().needsCombat()||state.str()!=previous)){
+    visual::diagnostics::debug(state.str());for(const auto& check:f->bindingChecks)visual::diagnostics::debug("Entity binding: "+check);previous=state.str();last=now;
+   }
    }
 
  }
@@ -163,8 +158,7 @@ public:
   // The Source frame owns native restoration. Complete it even if the
   // diagnostics worker or Present transaction is still draining.
   const bool gateRestored=visual::firstperson::native::disable();
-  visual::modelpath::apply(false);
-  if(!gateRestored||visual::modelpath::setting.owned){
+  if(!gateRestored){
    if(wait)note("Visual shutdown deferred: native restoration unconfirmed");
    stopStarted=false;return;
   }
