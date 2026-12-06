@@ -65,7 +65,8 @@ inline bool select(std::uint32_t renderable,Context& ctx) noexcept {
  // Diagnostic mode measures all verified local draws, including native third person.
  ctx.camera=std::atomic_load(&source_camera::snapshot);
  if(!ctx.camera->active||ctx.camera->epoch!=currentEpoch.load(std::memory_order_acquire))return false;
- auto tick=GetTickCount64(),sample=localTick.load(std::memory_order_acquire);
+ const auto sample=localTick.load(std::memory_order_acquire);
+ const auto tick=GetTickCount64();
  if(tick<sample||tick-sample>500)return false;
  ctx.handle=currentHandle.load(std::memory_order_acquire);
  auto index=ctx.handle&4095u;
@@ -201,17 +202,18 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
      !bones?u8"本次绘制缺少骨骼矩阵":
      !studio?u8"等待有效 Studio 模型数据":u8"骨骼矩阵读取或校验失败";
  dango::GameCameraFrame measuredFrame{};dango::CameraPose measuredPose{};
- dynamic::Rig measuredRig{};distanceprobe::Sample measured{};
- const bool measuredCamera=ready&&source_camera::sampleDuringDraw(measuredFrame)&&
-     measuredFrame.epoch==ctx.camera->epoch&&dango::cameraPose(measuredFrame,measuredPose);
+ const auto& measuredRig=derived.rig;
+ distanceprobe::Sample measured{};
+ const bool measuredCamera=ready&&source_camera::sampleDuringDraw(measuredFrame,&measuredPose)&&
+     measuredFrame.epoch==ctx.camera->epoch;
  const auto& plan=derived.parts;
- if(ready)measuredRig=derived.rig;
  if(ready&&(gateEpoch!=ctx.camera->epoch||gateHandle!=ctx.handle||gateChecksum!=studio->checksum)){
   gateEpoch=ctx.camera->epoch;gateHandle=ctx.handle;gateChecksum=studio->checksum;
   tracking.reset();cameraGap.reset();mainView.reset();alignment.reset();retainedAt=0;
  }
+ distanceprobe::Motion motion{};
  if(measuredCamera){
-  const auto motion=distanceprobe::sampleMotion(ctx.base,ctx.handle,ctx.camera->epoch,fpbDebug);
+  motion=distanceprobe::sampleMotion(ctx.base,ctx.handle,ctx.camera->epoch,fpbDebug);
   measured=distanceprobe::measure(*studio,measuredRig,plan,temporary,measuredPose,motion,returning,fpbDebug);
  }
  const auto wallNow=GetTickCount64();
@@ -225,10 +227,8 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
  const bool committedFirst=ctx.plan==presentation::Path::Full;
  // Test uses independent geometry for pass isolation; raw Shoulder remains telemetry.
  const bool testMode=compositePolicy(settings->compatibilityMode);
- if(testMode&&measuredCamera){
-  const auto motion=distanceprobe::sampleMotion(ctx.base,ctx.handle,ctx.camera->epoch,fpbDebug);
+ if(testMode&&measuredCamera)
   measured.view=viewcompat::classify(measuredPose,motion.origin,std::nullopt);
- }
  const int passShoulder=testMode?0:measured.shoulder;
  // Do not transform grossly remote/invalid secondary cameras merely because
  // the main-view test policy is locked to first person.

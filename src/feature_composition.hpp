@@ -12,15 +12,13 @@ inline void prepareRender(){
 inline void publishBodyDecorator(){
  // The frame plan owns cosmetic permissions. Native/world-only views bypass all FPB Studio work.
  render::studioDecorator=firstperson::effectiveEnabled()&&firstperson::frameDrawPath.load()!=firstperson::presentation::Path::Native?
-  +[](const void* info,Matrix3x4* bones,const dango::Vec3& origin,int studioFlags,void* data,render::StudioNext next){
-    host().decorateStudio(info,bones,origin,studioFlags,data,next);
-  }:nullptr;
+  &firstpersonfeature::drawStudio:nullptr;
  }
 inline void publishObservers(){
  // Tank is the only retained model observer. Game-frame demand selects the
  // callbacks; the hot draw path no longer walks the generic module list.
  const bool active=tankfeature::active()&&tank::hasObserverTargets();
- render::modelObserver=active?&tank::observeModel:nullptr;
+ render::modelObserver=active&&render::engineObserverBound.load()?&tank::observeModel:nullptr;
  render::studioObserver=active?&tank::observeStudio:nullptr;
 }
 inline void finishRender(){publishBodyDecorator();publishObservers();}

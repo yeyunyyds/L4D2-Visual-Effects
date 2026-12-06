@@ -48,7 +48,7 @@ inline bool executable(const void* address); // Defined below; checked before li
 // Called from the current Studio draw stage rather than after View_Render.
 // Never publishes a frame or invokes frameListener: diagnostic/camera users
 // continue to receive the existing post-render snapshot.
-inline bool sampleDuringDraw(GameCameraFrame& f){
+inline bool sampleDuringDraw(GameCameraFrame& f,CameraPose* validatedPose=nullptr){
  if(!hooked||!engine||!engineModule||GetModuleHandleW(L"engine.dll")!=engineModule)return false;
  if(!readable(engine,sizeof(void*)))return false;
  auto vt=*reinterpret_cast<void***>(engine);
@@ -65,7 +65,9 @@ inline bool sampleDuringDraw(GameCameraFrame& f){
  f=GameCameraFrame{};f.active=1;f.epoch=epoch;f.tick=GetTickCount64();
  std::memcpy(f.worldToClip.data(),&clip,64);
  std::memcpy(f.worldToView.data(),&view,64);
- CameraPose pose;return cameraPose(f,pose);
+ CameraPose pose;if(!cameraPose(f,pose))return false;
+ if(validatedPose)*validatedPose=pose;
+ return true;
 }
 inline void __fastcall renderHook(void* self,void*,void* rect){
  static thread_local int depth=0;static thread_local bool wasNeeded=true;

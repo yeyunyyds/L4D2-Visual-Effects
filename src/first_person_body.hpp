@@ -54,9 +54,11 @@ inline bool testIdentity() noexcept {
 // evidence and known actions are tested before the original game render.
 // No game calls or patch writes occur inside a Studio draw.
 inline void compatibilityPreRender(bool detached) noexcept {
+ // With no validated local body there is nothing to revoke.
+ if(detached||!validatedLocal.load(std::memory_order_acquire))return;
  const auto cfg=std::atomic_load(&options);
  const auto requested=cfg->compatibilityMode;
- if(detached||!cfg->enabled||recoverySuspended.load(std::memory_order_acquire)||!compatibilityEnabled(requested)||
+ if(!cfg->enabled||recoverySuspended.load(std::memory_order_acquire)||!compatibilityEnabled(requested)||
     frameCompatibility.load()!=requested||!testIdentity())return;
  const auto base=localBase.load(),epoch=currentEpoch.load();
  const auto tick=std::uint64_t(GetTickCount64());

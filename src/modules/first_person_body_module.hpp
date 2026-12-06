@@ -123,6 +123,23 @@ inline bool action(std::uintptr_t id){
  }
  return false;
 }
+inline void drawStudio(const void* info,Matrix3x4* bones,const dango::Vec3& origin,
+                  int studioFlags,void* context,modules::StudioNext next){
+  // No model metadata, pointer reads or pose processing while FPB is off.
+  if(!firstperson::effectiveEnabled()||
+     firstperson::frameDrawPath.load(std::memory_order_acquire)==firstperson::presentation::Path::Native){
+   next(context,bones,origin);return;
+  }
+  if(firstperson::freecamerabody::passOriginalStudio(
+        freecamera::enabled())){
+   // Scheme A: do not move, rotate or hide the native player skeleton to
+   // match the detached camera. Keep the model at its true game-world pose.
+   next(context,bones,origin);return;
+  }
+  firstperson::effects::draw(info,bones,origin,studioFlags,[&](Matrix3x4* transformed,const dango::Vec3& adjusted){
+   next(context,transformed,adjusted);
+  });
+ }
 inline modules::Module create(){
  modules::Module m;m.id="first-person-body";m.menuOrder=1;
  m.rootItem=[]{
@@ -150,23 +167,7 @@ inline modules::Module create(){
   firstperson::recovery::afterFrame(frame,detached);
  };
  // First-person effects decorate the final native draw only.
- m.studioDraw=[](const void* info,Matrix3x4* bones,const dango::Vec3& origin,
-                  int studioFlags,void* context,modules::StudioNext next){
-  // No model metadata, pointer reads or pose processing while FPB is off.
-  if(!firstperson::effectiveEnabled()||
-     firstperson::frameDrawPath.load(std::memory_order_acquire)==firstperson::presentation::Path::Native){
-   next(context,bones,origin);return;
-  }
-  if(firstperson::freecamerabody::passOriginalStudio(
-        freecamera::enabled())){
-   // Scheme A: do not move, rotate or hide the native player skeleton to
-   // match the detached camera. Keep the model at its true game-world pose.
-   next(context,bones,origin);return;
-  }
-  firstperson::effects::draw(info,bones,origin,studioFlags,[&](Matrix3x4* transformed,const dango::Vec3& adjusted){
-   next(context,transformed,adjusted);
-  });
- };
+ m.studioDraw=drawStudio;
  m.diagnostics=[] {
   const auto cfg=std::atomic_load(&firstperson::options);
   std::string result=" body="+std::to_string(cfg->enabled)+

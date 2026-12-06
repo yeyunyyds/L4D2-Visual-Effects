@@ -31,7 +31,8 @@ inline EngineDraw engineOriginal=nullptr;
 inline StudioDraw studioOriginal=nullptr;
 inline void** engineTable=nullptr;
 inline void** studioTable=nullptr;
-inline std::atomic<bool> bound{false};
+// FPB requires Studio only. Engine observation is an optional Tank capability.
+inline std::atomic<bool> bound{false},engineObserverBound{false};
 inline std::atomic<unsigned long> engineCalls{0},studioCalls{0};
 inline std::atomic<const char*> status{"Waiting for game modules"};
 // Draw-only decoration: the original game bone cache is never modified.
@@ -138,34 +139,43 @@ inline void connect() {
     auto ef=reinterpret_cast<Factory>(GetProcAddress(engineModule,"CreateInterface"));
     auto sf=reinterpret_cast<Factory>(GetProcAddress(studioModule,"CreateInterface"));
     if(!ef || !sf){status="CreateInterface export missing";return;}
-    auto e=ef("VEngineModel016",nullptr),s=sf("VStudioRender026",nullptr);
+    auto s=sf("VStudioRender026",nullptr);
     auto eb=reinterpret_cast<std::uintptr_t>(engineModule),sb=reinterpret_cast<std::uintptr_t>(studioModule);
-    if(reinterpret_cast<std::uintptr_t>(e)!=eb+0x604248 || reinterpret_cast<std::uintptr_t>(s)!=sb+studioBuild->object ||
-       !readable(e,4)||!readable(s,4)){status="Render interface object mismatch";return;}
-    auto et=*reinterpret_cast<void***>(e),st=*reinterpret_cast<void***>(s);
-    if(reinterpret_cast<std::uintptr_t>(et)!=eb+0x373864 || reinterpret_cast<std::uintptr_t>(st)!=sb+studioBuild->vtable ||
-       !readable(et,20*4)||!readable(st,26*4)){status="Render vtable mismatch";return;}
-    // The original file's full hash proves the profiled ABI. Chain the live
-    // targets, including existing vtable hooks / inline detours, without bypass.
-    if(!executable(et[19]) || !executable(st[25]) ||
-       !executable(reinterpret_cast<void*>(eb+0xe0600)) ||
-       !executable(reinterpret_cast<void*>(sb+studioBuild->draw))) {
-        status="Render callback is not executable; hooks refused";return;
+    if(reinterpret_cast<std::uintptr_t>(s)!=sb+studioBuild->object||!readable(s,4)){
+        status="Studio interface object mismatch";return;
+    }
+    auto st=*reinterpret_cast<void***>(s);
+    if(reinterpret_cast<std::uintptr_t>(st)!=sb+studioBuild->vtable||!readable(st,26*4)){
+        status="Studio vtable mismatch";return;
+    }
+    // The full disk hash proves the profiled ABI. Chain the live callbacks.
+    if(!executable(st[25])||!executable(reinterpret_cast<void*>(sb+studioBuild->draw))){
+        status="Studio callback is not executable; hook refused";return;
+    }
+    auto e=ef("VEngineModel016",nullptr);
+    void** et=nullptr;
+    if(reinterpret_cast<std::uintptr_t>(e)==eb+0x604248&&readable(e,4)){
+        auto candidate=*reinterpret_cast<void***>(e);
+        if(reinterpret_cast<std::uintptr_t>(candidate)==eb+0x373864&&readable(candidate,20*4)&&
+           executable(candidate[19])&&executable(reinterpret_cast<void*>(eb+0xe0600)))et=candidate;
     }
     studioProfile=studioBuild->imageSize==0x453000?u8"原版 Studio（已验证）":u8"旧版 Studio（已验证）";
     log(std::string("Selected Studio ABI profile: ")+studioBuild->name);
-    log("Chaining engine callback owner="+targetOwner(et[19])+" studio owner="+targetOwner(st[25]));
-    engineOriginal=reinterpret_cast<EngineDraw>(et[19]);studioOriginal=reinterpret_cast<StudioDraw>(st[25]);
-    engineTable=et;studioTable=st;
+    log("Chaining Studio callback owner="+targetOwner(st[25]));
+    studioOriginal=reinterpret_cast<StudioDraw>(st[25]);studioTable=st;
     if(!patch(st,25,reinterpret_cast<void*>(studioOriginal),reinterpret_cast<void*>(&studioHook)))return;
-    if(!patch(et,19,reinterpret_cast<void*>(engineOriginal),reinterpret_cast<void*>(&engineHook))) {
-        patch(st,25,reinterpret_cast<void*>(&studioHook),reinterpret_cast<void*>(studioOriginal));return;
+    bound=true;
+    // A failed optional Engine observer must not roll back working Studio/FPB.
+    if(et){
+        log("Chaining engine callback owner="+targetOwner(et[19]));
+        engineOriginal=reinterpret_cast<EngineDraw>(et[19]);engineTable=et;
+        engineObserverBound=patch(et,19,reinterpret_cast<void*>(engineOriginal),reinterpret_cast<void*>(&engineHook));
     }
-    bound=true;status="Render hooks installed; awaiting enabled target draws";
-    log("Visual DrawModelExecute[19] + Studio DrawModel[25] installed (offline-verified ABI; game test pending)");
+    status=engineObserverBound.load()?"Studio + Engine observer ready":"Studio ready; Tank uses Studio observation";
+    log(status.load());
 }
 inline void stop() {
-    if(engineTable && source_camera::readable(engineTable,20*4))
+    if(engineObserverBound.exchange(false) && engineTable && source_camera::readable(engineTable,20*4))
         patch(engineTable,19,reinterpret_cast<void*>(&engineHook),reinterpret_cast<void*>(engineOriginal));
     if(studioTable && source_camera::readable(studioTable,26*4))
         patch(studioTable,25,reinterpret_cast<void*>(&studioHook),reinterpret_cast<void*>(studioOriginal));
