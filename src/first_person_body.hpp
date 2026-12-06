@@ -1,3 +1,4 @@
+#include "native_context.hpp"
 #pragma once
 // FPB validates local CTerrorPlayer identity then opens the verified native
 // DrawModel branch. There is no observational ShouldDraw[3] hook.
@@ -209,6 +210,7 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
   if(cfg->compatibilityMode==CompatibilityMode::Native){
    const auto read=action==1?nativecamera::Decision{}:nativecamera::sample(entry.entity);
    if(action==1)nativecamera::resetDecision();
+   nativecontext::observePlayerMode(entry.entity,read.input,read.player,read.rawVeto);
    viewed=viewcompat::detectNative(camera,origin,actualShoulder,action,read.input,read.player,read.rawVeto);
   }else if(cfg->compatibilityMode==CompatibilityMode::Hybrid)
    viewed=viewcompat::detectTest(camera,origin,actualShoulder,action);

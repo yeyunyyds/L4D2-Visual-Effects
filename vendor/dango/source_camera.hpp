@@ -15,6 +15,8 @@ inline uint32_t epoch=1;inline bool hooked=false;
 inline std::atomic<int> reason{0};inline std::atomic<unsigned> captureState{0},seenCaptureStates{0};inline std::atomic<uint64_t> capturedFrames{0};
 // Real render starts, not generated presentation frames. Safe FrameClock token.
 inline std::atomic<uint64_t> renderBegins{0};
+// Scope of the original engine submission, not Present or the post-render listener.
+inline thread_local unsigned originalRenderDepth=0;
 inline const char* captureStatus(unsigned state){switch(state){case 1:return "Source not in game";case 2:return "Source loading image";case 3:return "matrix pointer unreadable";case 4:return "scene matrix validation failed";case 5:return "snapshot captured (check age/viewport)";case 6:return "level shutdown";default:return "waiting for View_Render callback";}}
 inline const char* status(){switch(reason.load()){case 1:return "CreateInterface missing";case 2:return "VClient016 unavailable - see interface inventory log";case 3:return "VEngineClient013 unavailable - see interface inventory log";case 4:return "client and engine interfaces unavailable - see log";case 5:return "interface memory/module mismatch - see log";case 6:return captureStatus(captureState.load());case 7:return "game build or callback validation failed - see log";case 8:return "could not install view hook - see log";default:return "waiting for game modules";}}
 template<class Factory> std::string inventory(Factory factory,const char* prefix){
@@ -74,7 +76,7 @@ inline void __fastcall renderHook(void* self,void*,void* rect){
  static thread_local ULONGLONG nextIdleCapture=0;static thread_local uint32_t lastEpoch=0;
  ++depth;if(depth==1){renderBegins.fetch_add(1,std::memory_order_relaxed);
  if(auto fn=actionPreRender.load(std::memory_order_acquire))fn();
- }originalRender(self,rect);
+ }{struct Scope{Scope(){++originalRenderDepth;}~Scope(){--originalRenderDepth;}} scope;originalRender(self,rect);}
  if(depth==1){
   auto demand=captureDemand.load(std::memory_order_acquire);bool needed=!demand||demand();
   // Run one complete frame on both activation and deactivation edges, to

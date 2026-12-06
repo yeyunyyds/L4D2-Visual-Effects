@@ -1,7 +1,7 @@
-name: Runtime candidate v1.1.4-rc2
+name: Runtime candidate v1.1.4-rc3
 on:
   push:
-    branches: [visual/core-native-slim]
+    branches: [visual/native-context]
   workflow_dispatch:
 permissions:
   contents: read
@@ -9,7 +9,7 @@ concurrency:
   group: runtime-candidate-${{ github.ref }}
   cancel-in-progress: true
 env:
-  VISUAL_BUILD_VERSION: 1.1.4-rc2
+  VISUAL_BUILD_VERSION: 1.1.4-rc3
 jobs:
   candidate:
     runs-on: ubuntu-latest
@@ -28,11 +28,11 @@ jobs:
         run: bash scripts/build-runtime-candidate.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: L4D2Visual-1.1.4-rc2
+          name: L4D2Visual-1.1.4-rc3
           path: |
-            build/L4D2Visual-1.1.4-rc2.zip
-            build/L4D2Visual-1.1.4-rc2.zip.sha256
-            build/L4D2Visual-1.1.4-rc2-source.zip
+            build/L4D2Visual-1.1.4-rc3.zip
+            build/L4D2Visual-1.1.4-rc3.zip.sha256
+            build/L4D2Visual-1.1.4-rc3-source.zip
           if-no-files-found: error
       - run: bash scripts/build-present-broker-smoke.sh
       - uses: actions/upload-artifact@v4

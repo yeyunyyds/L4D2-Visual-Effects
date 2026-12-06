@@ -10,6 +10,7 @@
 #include "tank_local.hpp"
 #include "studio_draw_context.hpp"
 #include "first_person_body_patch.hpp"
+#include "native_context.hpp"
 #include <mutex>
 namespace visual::tank {
 inline std::atomic<bool> faulted{false};
@@ -130,6 +131,7 @@ inline void onFrame(const dango::GameCameraFrame& camera)try{
  frameCleanupPending=true;
  if(frame->epoch!=camera.epoch||camera.tick<frame->tick||camera.tick-frame->tick>250){std::atomic_store(&observerIndex,emptyObserverIndex);return;}
  refreshObserverIndex(frame);if(previous==frame)return;previous=frame;
+ auto observed=std::atomic_load(&observerIndex);for(const auto& pair:observed->byBase){const auto& r=*pair.second;nativecontext::tankRendered(pair.first,r.index,r.serial);}
  auto out=predictor.update(*frame,*std::atomic_load(&parameters),*cfg,warningRequested(*cfg)?localPlayerHandle(*frame):0xffffffffu);
  if(timerEpoch!=out.epoch){timers.clear();layerDetectors.clear();timerEpoch=out.epoch;}
  std::map<std::uint32_t,SwingStopwatch> nextTimers;std::map<std::uint32_t,ObservedTimer> readings;

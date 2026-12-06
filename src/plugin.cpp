@@ -45,7 +45,7 @@ void onFrame(const dango::GameCameraFrame& frame){
  const bool localNeeded=visual::firstperson::effectiveEnabled()||(visual::freecamera::enabled()&&visual::freecamera::externalSession.load()&&visual::freecamera::bodyClear.load());
  const int localIndex=localNeeded&&frame.active?visual::localplayer::index():-1;
  source_entities::localRequestedIndex=localIndex>0?unsigned(localIndex):0;
- {[[maybe_unused]] visual::perf::Scope measure(visual::perf::Metric::EntityCapture);source_entities::onFrame(frame);}
+ {[[maybe_unused]] visual::perf::Scope measure(visual::perf::Metric::EntityCapture);source_entities::onFrame(frame);if(frame.active&&(visual::firstperson::effectiveEnabled()||visual::features::host().needsCombat()))visual::nativecontext::prepare();}
  {[[maybe_unused]] visual::perf::Scope measure(visual::perf::Metric::ModuleFrame);modules.frame(frame);}
  visual::features::finishRender();
 #ifdef VISUAL_FPB_ACTION_DIAGNOSTIC
@@ -94,7 +94,7 @@ class Plugin final:public IL4NPlugin {
  static void periodicDebug(std::string& previous,ULONGLONG& last,ULONGLONG& lastPoll,ULONGLONG now){
    if(now-lastPoll>=2000){lastPoll=now;
    auto f=std::atomic_load(&source_entities::snapshot);std::ostringstream state;
-   state<<"render="<<visual::render::status.load()<<" studioProfile="<<visual::render::studioProfile.load()<<" engineObserver="<<visual::render::engineObserverBound.load()<<" camera="<<source_camera::status()<<" entities="<<f->status<<" records="<<f->records.size()<<" modelLookup="<<f->modelLookup<<" engine="<<visual::render::engineCalls<<" studio="<<visual::render::studioCalls<<" HUD="<<visual::hudruntime::paintStatus.load()<<" presents="<<visual::hudruntime::presents<<" hudFrames="<<visual::hudruntime::frames<<visual::features::host().diagnostics();
+   state<<"render="<<visual::render::status.load()<<" studioProfile="<<visual::render::studioProfile.load()<<" engineObserver="<<visual::render::engineObserverBound.load()<<" camera="<<source_camera::status()<<" entities="<<f->status<<" records="<<f->records.size()<<" modelLookup="<<f->modelLookup<<" engine="<<visual::render::engineCalls<<" studio="<<visual::render::studioCalls<<" HUD="<<visual::hudruntime::paintStatus.load()<<" presents="<<visual::hudruntime::presents<<" nativeView="<<visual::nativecontext::status.load()<<" nativeSamples="<<visual::nativecontext::nativeSamples.load()<<" nativeCompare="<<visual::nativecontext::comparisons.load()<<" nativeMismatch="<<visual::nativecontext::disagreements.load()<<" nativeSecondary="<<visual::nativecontext::secondarySkips.load()<<" playerMode="<<visual::nativecontext::playerMode.load()<<" tankNative="<<visual::nativecontext::tankHits.load()<<"/"<<visual::nativecontext::tankChecks.load()<<" hudFrames="<<visual::hudruntime::frames<<visual::features::host().diagnostics();
    if(now-last>=2000 && (visual::firstperson::effectiveEnabled()||visual::features::host().needsCombat()||state.str()!=previous)){
     visual::diagnostics::debug(state.str());for(const auto& check:f->bindingChecks)visual::diagnostics::debug("Entity binding: "+check);previous=state.str();last=now;
    }

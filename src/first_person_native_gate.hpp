@@ -131,12 +131,16 @@ inline bool disable() noexcept {
 inline bool verify(std::uint32_t entity) noexcept {
  using namespace source_camera;
  auto cm=clientModule,em=engineModule;
- if(!cm||!em||
-    !matchesImage(cm,ClientTimestamp,ClientImageSize,"fpb client")||
-    !matchesImage(em,EngineTimestamp,EngineImageSize,"fpb engine")||
-    !visual::verifiedModuleFile(cm,"4d01ed9fb856d57ce549b8587c386f361083ee581b001295fac0eff4c835d52d")||
-    !visual::verifiedModuleFile(em,"d451800729322f25bfc65d58a408edb4f4243a8ea8c26fabccbba4bc7ecc1db3")){
-  fail(u8"客户端/引擎 PE 或 SHA-256 不匹配");return false;
+ static HMODULE checkedClient=nullptr,checkedEngine=nullptr;
+ if(!cm||!em||cm!=GetModuleHandleW(L"client.dll")||em!=GetModuleHandleW(L"engine.dll")){fail(u8"客户端/引擎实例不匹配");return false;}
+ if(cm!=checkedClient||em!=checkedEngine){
+  if(!matchesImage(cm,ClientTimestamp,ClientImageSize,"fpb client")||
+     !matchesImage(em,EngineTimestamp,EngineImageSize,"fpb engine")||
+     !visual::verifiedModuleFile(cm,"4d01ed9fb856d57ce549b8587c386f361083ee581b001295fac0eff4c835d52d")||
+     !visual::verifiedModuleFile(em,"d451800729322f25bfc65d58a408edb4f4243a8ea8c26fabccbba4bc7ecc1db3")){
+   fail(u8"客户端/引擎 PE 或 SHA-256 不匹配");return false;
+  }
+  checkedClient=cm;checkedEngine=em;
  }
  auto image=std::uint32_t(std::uintptr_t(cm));
  auto vt=image+branch::RenderableTableRva;

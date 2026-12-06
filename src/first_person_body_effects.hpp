@@ -1,6 +1,7 @@
 #pragma once
 // Render-only first-person body effects. Reuses the existing Studio hook.
 #include "first_person_body.hpp"
+#include "native_context.hpp"
 #include "first_person_body_math.hpp"
 #include "studio_cache.hpp"
 #include "studio_draw_context.hpp"
@@ -204,8 +205,9 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
  dango::GameCameraFrame measuredFrame{};dango::CameraPose measuredPose{};
  const auto& measuredRig=derived.rig;
  distanceprobe::Sample measured{};
- const bool measuredCamera=ready&&source_camera::sampleDuringDraw(measuredFrame,&measuredPose)&&
-     measuredFrame.epoch==ctx.camera->epoch;
+ const auto nativeDraw=ready?nativecontext::sample(ctx.camera->epoch,measuredFrame,measuredPose):nativecontext::DrawSample{};
+ if(nativeDraw.secondary){++secondaryPassBypassed;original(bones,origin);return;}
+ const bool measuredCamera=nativeDraw.camera;
  const auto& plan=derived.parts;
  if(ready&&(gateEpoch!=ctx.camera->epoch||gateHandle!=ctx.handle||gateChecksum!=studio->checksum)){
   gateEpoch=ctx.camera->epoch;gateHandle=ctx.handle;gateChecksum=studio->checksum;
