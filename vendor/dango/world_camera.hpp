@@ -13,7 +13,8 @@ inline float length(Vec3 v){return std::sqrt(v.x*v.x+v.y*v.y+v.z*v.z);}
 inline Vec3 normalize(Vec3 v){float n=length(v);return n>1e-6f?v*(1/n):Vec3{};}
 using Matrix4=std::array<float,16>;
 // Process-local Source engine snapshot (no shared memory or cross-process ABI).
-struct GameCameraFrame {uint32_t epoch=0,active=0,width=0,height=0;uint64_t tick=0;Matrix4 worldToView{},worldToClip{};};
+struct CameraPose {Vec3 eye,forward,right,up;};
+struct GameCameraFrame {uint32_t epoch=0,active=0,width=0,height=0;uint64_t tick=0;Matrix4 worldToView{},worldToClip{};CameraPose validatedPose{};bool poseValidated=false;};
 inline bool inverse(const Matrix4& input,Matrix4& output){
  double rows[4][8]{};for(int r=0;r<4;++r)for(int c=0;c<4;++c){if(!std::isfinite(input[r*4+c]))return false;rows[r][c]=input[r*4+c];rows[r][c+4]=r==c;}
  for(int c=0;c<4;++c){int pivot=c;for(int r=c+1;r<4;++r)if(std::abs(rows[r][c])>std::abs(rows[pivot][c]))pivot=r;if(std::abs(rows[pivot][c])<1e-10)return false;for(int k=0;k<8;++k)std::swap(rows[pivot][k],rows[c][k]);double d=rows[c][c];for(int k=0;k<8;++k)rows[c][k]/=d;for(int r=0;r<4;++r)if(r!=c){d=rows[r][c];for(int k=0;k<8;++k)rows[r][k]-=d*rows[c][k];}}
@@ -24,8 +25,9 @@ inline bool transform(const Matrix4& m,Vec3 input,Vec3& out,bool positiveW=false
  out={float((m[0]*input.x+m[1]*input.y+m[2]*input.z+m[3])/w),float((m[4]*input.x+m[5]*input.y+m[6]*input.z+m[7])/w),float((m[8]*input.x+m[9]*input.y+m[10]*input.z+m[11])/w)};
  return std::isfinite(out.x)&&std::isfinite(out.y)&&std::isfinite(out.z);
 }
-struct CameraPose {Vec3 eye,forward,right,up;};
 inline bool cameraPose(const GameCameraFrame& frame,CameraPose& pose){
+ // Only the immutable, published Source snapshot has this bit set.
+ if(frame.poseValidated){pose=frame.validatedPose;return true;}
  Matrix4 viewInverse{},clipInverse{};
  if(!inverse(frame.worldToView,viewInverse)||!inverse(frame.worldToClip,clipInverse))return false;
  // WorldToView is affine in Source's column-vector VMatrix convention.

@@ -95,11 +95,13 @@ inline modules::Module create(){
  m.frame=freecamera::frame;
  m.load=[](const nlohmann::json& j){
   bool hide=true,binding=false,valid=true,externalAllowed=false,inputCompat=true;
-  unsigned idleSeconds=3;
+  unsigned idleSeconds=3;float speed=1000.f;
   int keycode=freecamera::hotkey::defaultVk;
   freecamera::MovementKeys movement;
   auto root=j.find("freeCamera");
   if(root!=j.end()&&root->is_object()){
+   auto speedValue=root->find("movementSpeed");
+   if(speedValue!=root->end()&&speedValue->is_number()){float v=speedValue->get<float>();if(std::isfinite(v))speed=std::clamp(v,30.f,2500.f);}
    auto input=root->find("inputCompatibility");
    if(input!=root->end()&&input->is_boolean())inputCompat=input->get<bool>();
    auto keybind=root->find("f6Binding");
@@ -126,7 +128,7 @@ inline modules::Module create(){
     else valid=false; // Unknown bindings must never silently activate F6.
    }
   }
-  freecamera::setMovementKeys(movement);
+  freecamera::setMovementKeys(movement);freecamera::movementSpeed=speed;
   freecamera::hideViewmodel=hide;freecamera::inputCompatibility=inputCompat;
   freecamera::hotkeyVk=keycode;
   freecamera::hotkeyConfigValid=valid;
@@ -138,6 +140,7 @@ inline modules::Module create(){
   if(!j.contains("freeCamera")||!j["freeCamera"].is_object())
    j["freeCamera"]=nlohmann::json::object();
   auto keys=freecamera::getMovementKeys();auto label=[](int vk){return freecamera::hotkey::normalize(freecamera::hotkey::label(vk));};
+  j["freeCamera"]["movementSpeed"]=freecamera::movementSpeed.load();
   j["freeCamera"]["movement"]={{"forward",label(keys.forward)},{"back",label(keys.back)},{"left",label(keys.left)},{"right",label(keys.right)},{"up",label(keys.up)},{"down",label(keys.down)},{"walk",label(keys.walk)},{"walkScale",keys.walkScale}};
   j["freeCamera"]["inputCompatibility"]=freecamera::inputCompatibility.load();
   j["freeCamera"]["hideViewmodel"]=freecamera::hideViewmodel.load();

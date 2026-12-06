@@ -1,5 +1,6 @@
 #pragma once
 #include "hud_runtime.hpp"
+#include "visual_menu_policy.hpp"
 #include "modules/tank_module.hpp"
 #include "modules/rock_module.hpp"
 #include "modules/first_person_body_module.hpp"
@@ -34,6 +35,7 @@ inline void install(){
  // Source Studio remains shared infrastructure, with a generic render callback.
  render::studioDecorator=nullptr; // FPB default off.
  hudruntime::configureModules(h);
+ hudruntime::hud.configureNavigation(visual::menu::opensChild);
  hudruntime::configurePollDemand(+[]{return tankfeature::active()||rockruntime::active()||freecamera::requested.load()||freecamera::externalSession.load()||freecamera::f6Binding.load();});
  hudruntime::hud.configureOverlay([] {return host().needsNativeOverlay();},[](float w,float h){host().drawNativeOverlay(w,h);});
  hudruntime::hud.configureAddon([](std::uintptr_t page,float w,float h,bool focused){host().preview(page,w,h,focused);},[](std::uintptr_t page){return host().previewKeys(page);});

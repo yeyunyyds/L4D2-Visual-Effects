@@ -1,5 +1,6 @@
 #include "native_menu_model.hpp"
 #include "hud_menu_policy.hpp"
+#include "visual_menu_policy.hpp"
 #include <iostream>
 #include <stdexcept>
 using namespace dango::hud;
@@ -16,14 +17,16 @@ int main(){
  auto freePage=document(R"kv("FreeCamera" {"Toggle" {"user_data" "0x3a3"}})kv");
  check(freePage.rows.size()==1&&freePage.rows[0].action==931&&!opensChild(931));
  auto root=document(R"kv("L4D2Visual" {
-  "实体缩放与拉伸" {"user_data" "0x320"}
   "第一人称身体" {"user_data" "0x35c"}
   "Tank 行为预测" {"user_data" "0x140"}
   "Tank 石头预测" {"user_data" "0x2bc"}
+  "FreeCamera" {"user_data" "0x3a2"}
   "菜单" {"user_data" "0x2329"}
   "保存设置" {"user_data" "0x65"}
  })kv");
- check(root.rows.size()==6&&root.rows[0].action==800&&root.rows[1].action==860);
+ check(root.rows.size()==6&&root.rows[0].action==860&&root.rows[1].action==320&&root.rows[2].action==700&&root.rows[3].action==930);
+ for(size_t i=0;i<5;++i)check(visual::menu::opensChild(root.rows[i].action));
+ check(!visual::menu::opensChild(800)&&!visual::menu::opensChild(820)&&!visual::menu::opensChild(300)&&!visual::menu::opensChild(101));
  check(root.rows[4].action==9001&&opensChild(root.rows[4].action));
 
  check(opensChild(700)&&opensChild(701));for(uintptr_t id=750;id<=759;++id)check(!opensChild(id));

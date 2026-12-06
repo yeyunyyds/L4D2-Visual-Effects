@@ -25,6 +25,7 @@ class NativeHud {
  using Log=void(*)(const std::string&);
  using AppearanceWrite=void(*)(const Appearance&);
  using Adjustment=bool(*)(uintptr_t,int);Adjustment adjustment=nullptr;
+ using Navigation=bool(*)(uintptr_t);Navigation navigation=nullptr;
  using Addon=void(*)(uintptr_t,float,float,bool);using AddonKeys=bool(*)(uintptr_t);Addon addon=nullptr;AddonKeys addonKeys=nullptr;std::atomic<bool> addonArrows{false};
  Builder build=nullptr;Action act=nullptr;Close closed=nullptr;Notice notice=nullptr;Log log=nullptr;AppearanceWrite appearanceWrite=nullptr;
  bool(*overlayNeeded)()=nullptr;void(*overlayDraw)(float,float)=nullptr;
@@ -87,6 +88,7 @@ class NativeHud {
 public:
  void configureOverlay(bool(*needed)(),void(*draw)(float,float)){overlayNeeded=needed;overlayDraw=draw;}
  void configureAdjustment(Adjustment callback){adjustment=callback;}
+ void configureNavigation(Navigation callback){navigation=callback;}
  void configureAddon(Addon draw,AddonKeys keys){addon=draw;addonKeys=keys;}
  void configure(Builder b,Action a,Close c,Notice n,Log l,AppearanceWrite w){build=b;act=a;closed=c;notice=n;log=l;appearanceWrite=w;}
  Appearance appearanceValue()const{Appearance a;a.preset=preset;a.step=step;a.opacity=opacity;a.font=fontPixels;a.x=x;a.y=y;a.centerY=centerY;a.f10=f10;return a;}
@@ -122,7 +124,7 @@ public:
  }ImGui::End();ImGui::PopStyleColor();if(addon)addon(page==Page::Settings?stack.current().page:0,width,height,focused&&gate.armed);}
  ImGui::Render();auto data=ImGui::GetDrawData();ImGui_ImplDX9_RenderDrawData(data);if(!submitted&&data&&data->TotalVtxCount){submitted=true;if(log)log("Native HUD first frame submitted vertices="+std::to_string(data->TotalVtxCount));}
  if(appearanceWrite&&originalAppearance!=appearanceValue())appearanceWrite(appearanceValue());
- if(openAppearance){page=Page::Appearance;return;}if(action){act(action);if(action==2098||action==2099)stack.reset();else if(opensChild(action))stack.enter(action);}
+ if(openAppearance){page=Page::Appearance;return;}if(action){act(action);if(action==2098||action==2099)stack.reset();else if(navigation?navigation(action):opensChild(action))stack.enter(action);}
  }
  void beforeReset(){fontReady=false;submitted=false;if(context&&backend){ContextScope scope(context);ImGui_ImplDX9_InvalidateDeviceObjects();}}
  void afterReset(HRESULT hr){if(context&&backend&&SUCCEEDED(hr)){ContextScope scope(context);fontReady=ImGui_ImplDX9_CreateDeviceObjects();}}

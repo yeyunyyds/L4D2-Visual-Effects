@@ -4,6 +4,7 @@
 #include "source_entity_profile.hpp"
 #include "source_entity_binding.hpp"
 #include "entity_inventory.hpp"
+#include "entity_identity_cache.hpp"
 #include "json.hpp"
 #include "class_catalog.hpp"
 #include <filesystem>
@@ -69,6 +70,14 @@ inline bool modelBinding(){
 
 inline bool method(uint32_t object,unsigned slot,uint32_t& function){uint32_t vt;return wire::load(reader,object,vt)&&source_camera::owns(reinterpret_cast<void*>(uintptr_t(vt)),source_camera::clientModule)&&wire::load(reader,vt+slot*4,function)&&source_camera::owns(reinterpret_cast<void*>(uintptr_t(function)),source_camera::clientModule)&&source_camera::executable(reinterpret_cast<void*>(uintptr_t(function)));}
 inline std::optional<uint32_t> classAddress(uint32_t networkable){uint32_t fn;if(!method(networkable,profile::ClassSlot,fn))return {};return wire::addressGetter(reader,fn,networkable);}
+inline std::array<dango::inventory::ClassIdentity,profile::MaxNetworked> identityCache{};
+inline std::atomic<uint64_t> classCacheHits{0},classCacheMisses{0};
+inline std::optional<uint32_t> cachedClass(unsigned i,const wire::Entry& entry,uint32_t net,uint64_t now){
+ if(i>=identityCache.size())return classAddress(net);
+ auto& cached=identityCache[i];
+ if(cached.matches(entry.entity,entry.serial,net,classSchemaGeneration,now)){++classCacheHits;return cached.cls;}
+ ++classCacheMisses;auto cls=classAddress(net);cached={entry.entity,entry.serial,net,cls.value_or(0),classSchemaGeneration,now};return cls;
+}
 inline ClassInfo readClass(uint32_t address){
  ClassInfo out;wire::ClientClass c;if(!source_camera::owns(reinterpret_cast<void*>(uintptr_t(address)),source_camera::clientModule)||!wire::load(reader,address,c))return out;
  out.name=wire::text(reader,c.name);if(!wire::className(out.name)||c.id<0||c.id>4096){out.name.clear();return out;}out.id=c.id;out.schema=wire::fields(reader,c.table,out.fields,combatRequested.load());if(combatRequested){out.layers=dango::animation::animationLayerLayout(reader,c.table);}return out;
@@ -97,7 +106,7 @@ inline void catalogClasses(uint32_t address){
 }
 inline std::optional<Record> readRecord(unsigned i,const wire::Entry& entry,uint32_t net,Frame& frame){
  ++frame.occupied;auto h=wire::handle(i,entry.serial);if(!h)return {};Record r;r.index=i;r.serial=entry.serial;r.handle=*h;
- auto cls=classAddress(net);if(!cls){++frame.unknownClass;uint32_t getter=0;if(method(net,profile::ClassSlot,getter))getterHint(frame,"class",getter);return {};}auto it=classes.find(*cls);if(it==classes.end())it=classes.emplace(*cls,readClass(*cls)).first;const auto& info=it->second;if(info.name.empty()){++frame.unknownClass;return {};}r.className=info.name;r.classId=info.id;catalogClasses(*cls);
+ auto cls=cachedClass(i,entry,net,frame.tick);if(!cls){++frame.unknownClass;uint32_t getter=0;if(method(net,profile::ClassSlot,getter))getterHint(frame,"class",getter);return {};}auto it=classes.find(*cls);if(it==classes.end())it=classes.emplace(*cls,readClass(*cls)).first;const auto& info=it->second;if(info.name.empty()){++frame.unknownClass;return {};}r.className=info.name;r.classId=info.id;catalogClasses(*cls);
 
 
  uint32_t fn;if(method(net,profile::DormantSlot,fn))r.dormant=wire::byteGetter(reader,fn,net);
@@ -140,7 +149,7 @@ inline void capture(const GameCameraFrame& camera){
  std::array<wire::Entry,profile::MaxNetworked> entries{};struct Cache {uint32_t networkable;uint16_t dormant,padding;};std::array<Cache,profile::MaxNetworked> cache{};
  uint32_t entryBase=uint32_t(int64_t(object)+profile::EntryBaseDelta);
  if(!reader.read(entryBase,entries.data(),sizeof(entries))||!reader.read(object+profile::CacheOffset,cache.data(),sizeof(cache))){faulted=true;frame.status="Entity list memory unavailable";publish(std::move(frame));return;}
- for(unsigned i=0;i<unsigned(std::min(highest+1,int(profile::MaxNetworked)));++i){auto entry=entries[i];auto net=cache[i].networkable;if(!entry.entity||!net)continue;auto record=readRecord(i,entry,net,frame);if(record)frame.records.push_back(std::move(*record));}
+ for(unsigned i=0;i<unsigned(std::min(highest+1,int(profile::MaxNetworked)));++i){auto entry=entries[i];auto net=cache[i].networkable;if(!entry.entity||!net){identityCache[i]={};continue;}auto record=readRecord(i,entry,net,frame);if(record)frame.records.push_back(std::move(*record));}
  frame.classCatalog=classCatalog.names;frame.bindingChecks=bindingChecks;frame.modelLookup=modelReady;frame.status="Network inventory: "+std::to_string(frame.records.size())+" objects; position source=network properties; not render poses";publish(std::move(frame));
 }
 inline void captureLocal(const GameCameraFrame& camera,unsigned index){

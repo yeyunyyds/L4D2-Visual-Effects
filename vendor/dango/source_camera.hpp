@@ -42,7 +42,7 @@ inline void capture(bool active){
  else if(reinterpret_cast<Bool>(vt[LoadingSlot])(engine))state=2;
  else{int w=0,h=0;reinterpret_cast<Size>(vt[ScreenSizeSlot])(engine,w,h);f.width=w>0?uint32_t(w):0;f.height=h>0?uint32_t(h):0;
  const auto& clip=reinterpret_cast<Matrix>(vt[WorldClipSlot])(engine);const auto& view=reinterpret_cast<Matrix>(vt[WorldViewSlot])(engine);
- if(readable(&clip,64)&&readable(&view,64)){std::memcpy(f.worldToClip.data(),&clip,64);std::memcpy(f.worldToView.data(),&view,64);CameraPose pose;state=cameraPose(f,pose)?5:4;if(state==5)f.active=1;}else state=3;}}
+ if(readable(&clip,64)&&readable(&view,64)){std::memcpy(f.worldToClip.data(),&clip,64);std::memcpy(f.worldToView.data(),&view,64);CameraPose pose;state=cameraPose(f,pose)?5:4;if(state==5){f.active=1;f.validatedPose=pose;f.poseValidated=true;}}else state=3;}}
  captureState=state;unsigned bit=1u<<state;if(!(seenCaptureStates.fetch_or(bit)&bit))log(std::string("Source capture: ")+captureStatus(state));
  std::atomic_store(&snapshot,std::make_shared<const GameCameraFrame>(f));if(auto listener=frameListener.load(std::memory_order_acquire))listener(f);
 }
