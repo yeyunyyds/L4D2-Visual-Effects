@@ -9,6 +9,6 @@ inline modules::Module create(){modules::Module m;m.id="rocks";m.menuOrder=3;
  m.action=[](std::uintptr_t id){if(!rockui::action(id))return false;ui::saveMessage=u8"石头预测设置未保存";return true;};
  m.needsEntities=rockruntime::active;m.needsFrame=[] {return rockruntime::active()||rockruntime::running||rockruntime::faulted.load();};m.frame=rockruntime::onFrame;
  m.load=[](const nlohmann::json& j){rockui::readSettings(j);};m.save=[](nlohmann::json& j){rockui::writeSettings(j);};
- m.pollOverlay=rockui::pollDisplay;m.needsNativeOverlay=rockui::needed;m.drawNativeOverlay=rockui::draw;return m;
+ m.pollOverlay=rockui::pollDisplay;m.needsNativeOverlay=[] {return rockui::needed();};m.drawNativeOverlay=rockui::draw;return m;
 }
 }

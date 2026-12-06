@@ -108,13 +108,16 @@ inline void compatibilityPreRender(bool detached) noexcept {
   else if(logging::periodicDebugEnabled())diagnostics::debug("FPB_SHOULDER_SWITCH pre-restore verified");
  }
 }
-inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequested=false,bool forceWorldBody=false) noexcept {
+inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequested,bool forceWorldBody,bool studioAvailable) noexcept {
  // Reset the first-/third-person evidence on BOTH F6 edges. The detached
  // camera's distance is not a valid hint after returning to normal view.
  if(cameraTransition.update(freeCameraRequested)){viewcompat::reset();nativecamera::resetDecision();++cosmeticGeneration;}
  struct RestoreOnFailure {bool succeeded=false;~RestoreOnFailure(){if(!succeeded){frameDrawPath=presentation::Path::Native;native::disable();}}} gate;
  if(!effectiveEnabled()&&!forceWorldBody){
   clear();status=recoverySuspended.load()?u8"本图自动暂停：下次进图恢复":u8"关闭：原生可见性保持不变";return;
+ }
+ if(!freeCameraRequested&&!studioAvailable){
+  clear();status=u8"等待 Studio 绘制接口，身体效果暂不可用";return;
  }
  if(!camera.active||!source_camera::hooked){
   clear();status=u8"等待有效游戏相机";return;

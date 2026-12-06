@@ -127,10 +127,6 @@ inline Result compute(const StudioPose& studio,const Rig& rig,const Matrix3x4* b
  const auto& key=cachedKey?*cachedKey:localKey;
  const bool reset=!track.active||track.model!=key||track.epoch!=epoch||track.handle!=handle||
      tick<track.tick||tick-track.tick>500||dango::length(camera.eye-track.lastEye)>128.f;
- if(reset){
-  track.reset();track.model=key;track.epoch=epoch;track.handle=handle;
-  track.active=true;track.lastEye=camera.eye;track.tick=tick;
- }
  float radians=0;
  if(config.followCameraYaw&&haveBody){
   radians=std::clamp(angle(bodyFront,cameraFront),-.78f,.78f);
@@ -149,12 +145,12 @@ inline Result compute(const StudioPose& studio,const Rig& rig,const Matrix3x4* b
  }
  Vec3 relative=rig.eyeFromAnchor;
  if(!rig.knownEye){
-  if(!track.bootstrapped){
-   auto baseline=camera.eye-anchor;
-   track.bootstrap={dot(baseline,forward),-dot(baseline,right),baseline.z};
-   track.bootstrapped=true;
+  relative=track.bootstrap;
+  if(reset||!track.bootstrapped){
+   const auto baseline=camera.eye-anchor;
+   relative={dot(baseline,forward),-dot(baseline,right),baseline.z};
   }
-  relative=track.bootstrap;out.usedBootstrap=true;
+  out.usedBootstrap=true;
  }
  // Model bind coordinates: +Y is left; our user offsets have +right.
  const Vec3 worldEyeOffset=bodySpace(forward,right,relative.x,-relative.y,relative.z);
@@ -164,18 +160,23 @@ inline Result compute(const StudioPose& studio,const Rig& rig,const Matrix3x4* b
  const auto targetAnchor=camera.eye-worldEyeOffset+bodySpace(cameraFront,cameraRight,userF,userR,userZ);
  const auto raw=targetAnchor-anchor;
  if(!valid(raw)||dango::length(raw)>96.f)return out;
- const std::uint64_t dt=tick>=track.tick?tick-track.tick:0;
- if(reset)track.filtered=raw;
- else if(dt>0){
+ const std::uint64_t dt=reset?0:tick-track.tick;
+ auto filtered=reset?raw:track.filtered;
+ if(dt>0){
   // Horizontal-only damping avoids jitter; jump/landing Z must never lag.
-  float alpha=1.f-std::exp(-float(std::min<std::uint64_t>(dt,100))/18.f);
-  track.filtered.x+=(raw.x-track.filtered.x)*alpha;
-  track.filtered.y+=(raw.y-track.filtered.y)*alpha;
+  const float alpha=1.f-std::exp(-float(std::min<std::uint64_t>(dt,100))/18.f);
+  filtered.x+=(raw.x-filtered.x)*alpha;
+  filtered.y+=(raw.y-filtered.y)*alpha;
  }
- track.filtered.z=raw.z;
- track.tick=tick;track.lastEye=camera.eye;
- out.ok=valid(track.filtered);
- out.translation=track.filtered;
+ filtered.z=raw.z;
+ if(!valid(filtered))return out;
+ if(reset){
+  track.model=key;track.epoch=epoch;track.handle=handle;
+  track.active=true;track.bootstrapped=false;
+ }
+ if(out.usedBootstrap){track.bootstrap=relative;track.bootstrapped=true;}
+ track.filtered=filtered;track.tick=tick;track.lastEye=camera.eye;
+ out.ok=true;out.translation=filtered;
  return out;
 }
 // The original matrices remain untouched. Only render-local copies are altered.

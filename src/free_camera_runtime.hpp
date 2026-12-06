@@ -101,7 +101,14 @@ inline bool read(const void* object,unsigned offset,void* out,unsigned size){
 }
 inline bool write(void* object,unsigned offset,const void* in,unsigned size){
  auto ptr=reinterpret_cast<char*>(object)+offset;
- if(!source_camera::readable(ptr,size))return false;
+ MEMORY_BASIC_INFORMATION page{};
+ if(!VirtualQuery(ptr,&page,sizeof(page))||page.State!=MEM_COMMIT||
+    (page.Protect&(PAGE_GUARD|PAGE_NOACCESS)))return false;
+ const auto protection=page.Protect&0xffu;
+ if(protection!=PAGE_READWRITE&&protection!=PAGE_WRITECOPY&&
+    protection!=PAGE_EXECUTE_READWRITE&&protection!=PAGE_EXECUTE_WRITECOPY)return false;
+ const auto offsetInRegion=std::uintptr_t(ptr)-std::uintptr_t(page.BaseAddress);
+ if(offsetInRegion>page.RegionSize||size>page.RegionSize-offsetInRegion)return false;
  std::memcpy(ptr,in,size);return true;
 }
 // L4D2 has CViewSetup fields four bytes earlier than SDK2013. Accept only
@@ -369,6 +376,7 @@ inline void __fastcall overrideView(void* self,void*,void* setup){
  if(owner==external::Owner::Native){active=false;return;}
  Vec origin{},angles{};ViewLayout layout{};
  if(!viewFields(setup,origin,angles,layout)){
+  active=false;
   ++viewRejected;
   if(externalSession.load()){const auto at=GetTickCount64();if(at-lastBadViewLog.load()>=1000){lastBadViewLog=at;source_camera::log("FreeCamera ignored invalid view layout; preserving external lease");}return;}
   disable("CViewSetup layout mismatch; disabled");return;
@@ -391,7 +399,7 @@ inline void __fastcall overrideView(void* self,void*,void* setup){
    epoch=source_camera::epoch;
    renderClock.reset();
   }
-  if(!camera.ready)return;
+  if(!camera.ready){active=false;return;}
   if(owner==external::Owner::External&&externalTargetReady){
    // Provider-supplied absolute pose. Never consume or integrate mouse input
    // while DangoMusic owns the detached camera.
@@ -427,7 +435,9 @@ inline void __fastcall overrideView(void* self,void*,void* setup){
   outputOrigin=camera.origin;
   outputAngles=camera.angles;
   if(nativeEntryKnown&&core::magnitude(outputOrigin-nativeEntryEye)>=48.f)bodyClear=true;
-  if(!write(setup,layout.origin,&outputOrigin,12)||!write(setup,layout.angles,&outputAngles,12)){
+  const float viewPose[]={outputOrigin.x,outputOrigin.y,outputOrigin.z,
+                          outputAngles.x,outputAngles.y,outputAngles.z};
+  if(layout.angles!=layout.origin+3*sizeof(float)||!write(setup,layout.origin,viewPose,sizeof(viewPose))){
    ++viewRejected;ownerPolicy.stop();selectOwnerLocked(GetTickCount64());message="CViewSetup write failed";source_camera::log("FreeCamera reset: CViewSetup write failed");return;
   }
   active=true;

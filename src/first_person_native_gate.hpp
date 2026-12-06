@@ -18,6 +18,7 @@ inline std::mutex mutex;
 inline HMODULE owner=nullptr;
 // Preserve the prior page protection when VirtualProtect restoration fails.
 inline DWORD pendingProtection=0;
+inline bool pendingCacheFlush=false;
 inline void fail(const char* message) noexcept {
  state=message;++failures;
  // Avoid repeatedly logging the same unresolved failure every game frame.
@@ -76,6 +77,10 @@ inline bool patch(bool enable) noexcept {
   pendingProtection=0;
  }
  if(decision==Decision::AlreadyClean){
+  if(pendingCacheFlush&&!FlushInstructionCache(GetCurrentProcess(),target,1)){
+   uncertain(module,u8"DrawModel 指令缓存仍未确认刷新");return false;
+  }
+  pendingCacheFlush=false;
   if(prior!=Phase::Clean)++restores;
   phase=Phase::Clean;active=false;owner=nullptr;restoredVerified=true;
   state=u8"原生 DrawModel 字节已确认恢复";return true;
@@ -96,6 +101,7 @@ inline bool patch(bool enable) noexcept {
  const auto desired=enable?branch::PassThrough:branch::Original;
  *reinterpret_cast<volatile unsigned char*>(target)=desired;
  const bool cacheFlushed=FlushInstructionCache(GetCurrentProcess(),target,1)!=FALSE;
+ pendingCacheFlush=!cacheFlushed;
  const bool protectedAgain=VirtualProtect(target,1,old,&ignored)!=FALSE;
  if(!protectedAgain)pendingProtection=old;
  unsigned char confirmed=0;

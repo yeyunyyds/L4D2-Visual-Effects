@@ -115,7 +115,8 @@ inline void created(IDirect3DDevice9* d){
  if(SUCCEEDED(hr))diagnostics::write(endpoint.host?"Present Broker V1: HOST Visual":"Present Broker V1: CLIENT Visual");
  else {paintStatus="Present Broker unavailable; native Present retained";diagnostics::write("Present Broker V1: Visual attach failed, no competing hook installed");}
 }
-inline bool disconnect(){
+inline bool disconnect(bool wait=true){
+ if(!wait)return SUCCEEDED(endpoint.disconnect());
  const auto until=GetTickCount64()+1000;
  do{auto hr=endpoint.disconnect();if(SUCCEEDED(hr))return true;if(hr!=E_PENDING||l4npresent::dispatchDepth)return false;Sleep(1);}while(GetTickCount64()<until);
  return false;

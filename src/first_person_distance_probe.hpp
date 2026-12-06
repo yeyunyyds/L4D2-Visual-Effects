@@ -91,7 +91,7 @@ struct Recorder {
    double(s.view.horizontal),double(s.view.eyeHeight),double(s.headKnown?s.headDistance:-1.f),
    double(s.eyeKnown?dango::length(s.eyeDelta):-1.f),int(haveApplied),
    double(applied.x),double(applied.y),double(applied.z),double(yaw));
-  diagnostics::debug(line);
+  diagnostics::queueDebug(line);
  }
 };
 }

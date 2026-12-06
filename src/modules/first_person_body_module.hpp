@@ -5,6 +5,7 @@
 #include "../first_person_recovery.hpp"
 #include "../free_camera_runtime.hpp"
 #include "../diagnostics.hpp"
+#include "../source_render.hpp"
 #include <cstdio>
 #include <optional>
 #include <string>
@@ -20,6 +21,7 @@ inline std::optional<std::string> page(std::uintptr_t id){
  if(id!=860&&id!=863&&id!=864&&id!=865)return std::nullopt;
 if(id==860){auto s=std::atomic_load(&visual::firstperson::options);return "\"第一人称身体 · 设置\" {"+
   item(s->enabled?(firstperson::recoverySuspended.load()?u8"身体渲染：[本图暂停]":u8"身体渲染：[开]"):u8"身体渲染：[关]",861)+
+  row(firstperson::status.load())+
   item(firstperson::compatibilityMenuLabel(s->compatibilityMode),886)+
   item(s->hideHead?u8"头部骨骼隐藏：[开]":u8"头部骨骼隐藏：[关]",884)+
   item(s->hideArms?u8"第三人称手臂隐藏：[开]":u8"第三人称手臂隐藏：[关]",885)+
@@ -72,6 +74,8 @@ if(id==860){auto s=std::atomic_load(&visual::firstperson::options);return "\"第
   row("Camera gap accepted/denied, dynamic retained: "+std::to_string(visual::firstperson::effects::cameraGraceApplied.load())+"/"+std::to_string(visual::firstperson::effects::cameraGraceDenied.load())+"/"+std::to_string(visual::firstperson::effects::dynamicGraceApplied.load()))+
   row("Secondary off-axis passes bypassed: "+std::to_string(visual::firstperson::effects::secondaryPassBypassed.load()))+
   row("Shadow-depth draws with native pose: "+std::to_string(visual::firstperson::effects::shadowDepthOriginal.load()))+
+  row(std::string(u8"模型：")+visual::firstperson::effects::modelStatus.load())+
+  row(std::string(u8"姿态：")+visual::firstperson::effects::poseStatus.load())+
   row(visual::firstperson::effects::dynamicStatus.load())+row(visual::firstperson::effects::dynamicSource.load())+
   row(visual::firstperson::effects::headStatus.load())+row(visual::firstperson::effects::armStatus.load())+
   row(visual::firstperson::effects::offsetStatus.load())+
@@ -141,8 +145,8 @@ inline modules::Module create(){
   // onFrame still verifies the local handle/model/life state before opening
   // the original DrawModel gate; no extra entities or render calls are made.
   firstperson::recovery::beginFrame(frame.epoch);
-  const bool detached=freecamera::requested.load(std::memory_order_acquire);
-  firstperson::onFrame(frame,detached,detached&&freecamera::externalSession.load()&&freecamera::bodyClear.load());
+  const bool detached=freecamera::enabled();
+  firstperson::onFrame(frame,detached,detached&&freecamera::externalSession.load()&&freecamera::bodyClear.load(),render::bound.load());
   firstperson::recovery::afterFrame(frame,detached);
  };
  // At this point the shared Studio pipeline has already applied any entity
@@ -155,7 +159,7 @@ inline modules::Module create(){
    next(context,bones,origin);return;
   }
   if(firstperson::freecamerabody::passOriginalStudio(
-        freecamera::requested.load(std::memory_order_acquire))){
+        freecamera::enabled())){
    // Scheme A: do not move, rotate or hide the native player skeleton to
    // match the detached camera. Keep the model at its true game-world pose.
    next(context,bones,origin);return;

@@ -4,30 +4,50 @@
 #include "tank_visibility.hpp"
 #include "tank_warning_geometry.hpp"
 namespace visual::tank {
-inline bool needed(){auto s=std::atomic_load(&options);
- if(faulted){display::gateReason="predictor faulted";return false;}
- if(!s->enabled){display::gateReason="Tank prediction disabled";return false;}
- if(!s->draw){display::gateReason="Tank drawing disabled";return false;}
- auto f=std::atomic_load(&snapshot);auto c=std::atomic_load(&source_camera::snapshot);auto now=GetTickCount64();auto visual=std::atomic_load(&visualSettings);const char* reason=nullptr;
- if(!visual->showBar&&!visual->showRange&&!visual->showDirection&&!visual->showTarget)reason="all Tank display components disabled";else if(!display::foreground)reason="game not foreground";else if(display::paused)reason="Tank display suspended after Escape; rotate view or restore drawing";else if(!c->active)reason="camera inactive";else if(c->epoch!=f->epoch)reason="camera/result epoch mismatch";else if(now<f->tick||now-f->tick>250)reason="Tank result stale";else if(f->tanks.empty())reason="no Tank results";
+struct OverlayInput {
+ std::shared_ptr<const Settings> settings=std::atomic_load(&options);
+ std::shared_ptr<const PublishedResult> result=std::atomic_load(&snapshot);
+ std::shared_ptr<const dango::GameCameraFrame> camera=std::atomic_load(&source_camera::snapshot);
+ decltype(std::atomic_load(&visualSettings)) visual=std::atomic_load(&visualSettings);
+ std::uint64_t now=GetTickCount64();
+};
+inline bool needed(const OverlayInput& input){
+ const auto& s=*input.settings;
+ const auto& f=*input.result;
+ const auto& c=*input.camera;
+ const auto& visual=*input.visual;
+ const char* reason=nullptr;
+ if(faulted)reason="predictor faulted";
+ else if(!s.enabled)reason="Tank prediction disabled";
+ else if(!s.draw)reason="Tank drawing disabled";
+ else if(!visual.showBar&&!visual.showRange&&!visual.showDirection&&!visual.showTarget)reason="all Tank display components disabled";
+ else if(!display::foreground)reason="game not foreground";
+ else if(display::paused)reason="Tank display suspended after Escape; rotate view or restore drawing";
+ else if(!dango::usableCamera(c,input.now))reason="camera inactive or stale";
+ else if(c.epoch!=f.epoch)reason="camera/result epoch mismatch";
+ else if(input.now<f.tick||input.now-f.tick>250)reason="Tank result stale";
+ else if(f.tanks.empty())reason="no Tank results";
  display::gateReason=reason?reason:"ready";return !reason;
 }
+inline bool needed(){return needed(OverlayInput{});}
 inline void pollDisplay(const dango::GameCameraFrame& camera,bool escape,bool pluginMenu,bool foreground){static OverlayGate gate;auto cfg=std::atomic_load(&options);gate.poll(camera,escape,pluginMenu,foreground,cfg->enabled&&cfg->draw,display::resumeRequested.exchange(false));display::foreground=foreground;display::paused=gate.paused;}
 inline bool project(Vec3 p,const dango::GameCameraFrame& c,float w,float h,float& x,float& y){Vec3 v;if(!dango::transform(c.worldToClip,p,v,true)||v.z<0||v.z>1||std::abs(v.x)>1.1f||std::abs(v.y)>1.1f)return false;x=(v.x+1)*w*.5f;y=(1-v.y)*h*.5f;return true;}
 inline void draw(IDirect3DDevice9* device,float width,float height){
- if(!needed())return;++display::calls;display::tick=GetTickCount64();display::visibleBars=0;display::viewportWidth=width;display::viewportHeight=height;
- auto estimates=std::atomic_load(&observedSnapshot);auto f=std::atomic_load(&snapshot);auto c=std::atomic_load(&source_camera::snapshot);auto visual=std::atomic_load(&visualSettings);auto cfg=std::atomic_load(&options);auto colors=palette(visual->preset);float arrowWidth=colors.width*visual->arrowWidth,rangeWidth=colors.width*visual->rangeWidth,rangeDetailWidth=visual->rangeWidth;
+ const OverlayInput input;
+ if(!needed(input))return;
+ ++display::calls;display::tick=input.now;display::visibleBars=0;display::viewportWidth=width;display::viewportHeight=height;
+ const auto& f=input.result;const auto& c=input.camera;const auto& visual=input.visual;const auto& cfg=input.settings;const auto& estimates=f->timers;auto colors=palette(visual->preset);float arrowWidth=colors.width*visual->arrowWidth,rangeWidth=colors.width*visual->rangeWidth,rangeDetailWidth=visual->rangeWidth;
  IDirect3DStateBlock9* state=nullptr;if(FAILED(device->CreateStateBlock(D3DSBT_ALL,&state))||!state){display::stage="state block creation failed";return;}if(FAILED(state->Capture())){state->Release();display::stage="state capture failed";return;}
  struct Restore{IDirect3DStateBlock9* s;~Restore(){s->Apply();s->Release();}}restore{state};
  std::map<std::uint32_t,RenderAnchor> poses;{std::lock_guard<std::mutex> lock(animationMutex);poses=renderAnchors;}
  struct Vertex{float x,y,z,w;DWORD color;};std::vector<Vertex> fillVertices;fillVertices.reserve(960);
  std::vector<Segment> lines;lines.reserve(1800);
  auto line=[&](Vec3 a,Vec3 b,DWORD color,float thick=1){float ax,ay,bx,by;if(project(a,*c,width,height,ax,ay)&&project(b,*c,width,height,bx,by))stroke(lines,{ax,ay},{bx,by},color,thick);};
- for(const auto& o:f->tanks){const bool bodyVisible=!cfg->occludeHud||visibility::visible(f->epoch,o.handle,GetTickCount64());bool danger=o.warning.known&&o.warning.inside;DWORD rangeColor=danger&&cfg->warnRange?0xffff3030:colors.range;auto center=o.origin+Vec3{0,0,5};auto aimVector=forward(o.heading);if(o.eye){float p=o.pitch*3.14159265358979323846f/180;aimVector=aimVector*std::cos(p);aimVector.z=-std::sin(p);}auto tip=center+aimVector*(60*visual->arrowSize);if(visual->showDirection&&bodyVisible){line(center,tip,colors.direction,arrowWidth);auto side=forward(o.heading+90);line(tip,center+aimVector*(49*visual->arrowSize)+side*(7*visual->arrowSize),colors.direction,arrowWidth);line(tip,center+aimVector*(49*visual->arrowSize)-side*(7*visual->arrowSize),colors.direction,arrowWidth);}
+ for(const auto& o:f->tanks){const bool bodyVisible=!cfg->occludeHud||visibility::visible(f->epoch,o.handle,input.now);bool danger=o.warning.known&&o.warning.inside;DWORD rangeColor=danger&&cfg->warnRange?0xffff3030:colors.range;auto center=o.origin+Vec3{0,0,5};auto aimVector=forward(o.heading);if(o.eye){float p=o.pitch*3.14159265358979323846f/180;aimVector=aimVector*std::cos(p);aimVector.z=-std::sin(p);}auto tip=center+aimVector*(60*visual->arrowSize);if(visual->showDirection&&bodyVisible){line(center,tip,colors.direction,arrowWidth);auto side=forward(o.heading+90);line(tip,center+aimVector*(49*visual->arrowSize)+side*(7*visual->arrowSize),colors.direction,arrowWidth);line(tip,center+aimVector*(49*visual->arrowSize)-side*(7*visual->arrowSize),colors.direction,arrowWidth);}
   if(visual->showTarget&&o.target)line(center+Vec3{0,0,60},o.target->origin+Vec3{0,0,60},o.target->authoritativeField?colors.direction:colors.future);
-  auto bodyOrigin=o.origin;auto pose=poses.find(o.handle);if(pose!=poses.end()&&validRenderAnchor(pose->second,f->epoch,o.handle,GetTickCount64(),o.origin)){bodyOrigin=pose->second.position;++display::renderAnchorHits;}else ++display::networkAnchorFallbacks;
+  auto bodyOrigin=o.origin;auto pose=poses.find(o.handle);if(pose!=poses.end()&&validRenderAnchor(pose->second,f->epoch,o.handle,input.now,o.origin)){bodyOrigin=pose->second.position;++display::renderAnchorHits;}else ++display::networkAnchorFallbacks;
   auto at=visual->showBar&&bodyVisible?placeBar(*c,bodyOrigin+Vec3{0,0,45},width,height,*visual,o.heading):std::nullopt;
-  if(at){++display::barProjected;++display::visibleBars;std::optional<float> fraction;if(o.cooldown){auto e=estimates->find(o.handle);float span=e!=estimates->end()&&e->second.span&&*e->second.span>0?*e->second.span:std::max(1.f,*o.cooldown);fraction=std::clamp(*o.cooldown/span,0.f,1.f);}barGeometry(lines,{at->x,at->y},*visual,at->scale,fraction,danger&&cfg->warnBar);}else if(visual->showBar)++display::barRejected;
+  if(at){++display::barProjected;++display::visibleBars;std::optional<float> fraction;if(o.cooldown){auto e=estimates.find(o.handle);float span=e!=estimates.end()&&e->second.span&&*e->second.span>0?*e->second.span:std::max(1.f,*o.cooldown);fraction=std::clamp(*o.cooldown/span,0.f,1.f);}barGeometry(lines,{at->x,at->y},*visual,at->scale,fraction,danger&&cfg->warnBar);}else if(visual->showBar)++display::barRejected;
   // Range, warning fill, near/future arcs and edge marks share the Tank body LOS gate.
   if(!bodyVisible||!o.geometry||!visual->showRange)continue;
   for(unsigned i=0;i<40;++i){float a=o.heading-o.halfArc+o.halfArc*2*i/40,b=o.heading-o.halfArc+o.halfArc*2*(i+1)/40;if(!colors.dashed||i%2==0)line(center+forward(a)*o.radius,center+forward(b)*o.radius,rangeColor,rangeWidth);

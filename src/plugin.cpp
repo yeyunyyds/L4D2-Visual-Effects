@@ -13,12 +13,17 @@
 #ifdef VISUAL_FPB_ACTION_DIAGNOSTIC
 #include "fpb_action_diagnostic.hpp"
 #endif
+#ifndef VISUAL_BUILD_VERSION
+#define VISUAL_BUILD_VERSION "1.1.3"
+#endif
 static_assert(sizeof(void*)==4,"L4N requires Windows x86");
 namespace {
 using namespace visual::ui;
 std::mutex appearanceMutex;
 dango::hud::Appearance appearance;
 void note(const std::string& s){visual::diagnostics::write(s);}
+std::atomic<bool> shutdownPending{false};
+void retryDeferredShutdown();
 bool cameraCaptureNeeded(){
  visual::lifetime::Guard guard;if(!guard)return false;
  if(!visual::firstperson::native::restoredVerified.load()||
@@ -32,11 +37,15 @@ bool cameraCaptureNeeded(){
         visual::modelpath::setting.owned;
 }
 void onFrame(const dango::GameCameraFrame& frame){
+ if(visual::lifetime::closing.load()){
+  if(shutdownPending.load())retryDeferredShutdown();
+  return;
+ }
  visual::lifetime::Guard guard;if(!guard)return;
  auto& modules=visual::features::host();visual::features::prepareRender();
  source_entities::combatRequested=modules.needsCombat();
  source_entities::browseRequested=modules.needsEntities()||visual::hudruntime::hud.isOpen();
- const bool localNeeded=visual::firstperson::effectiveEnabled()||(visual::freecamera::requested.load()&&visual::freecamera::externalSession.load()&&visual::freecamera::bodyClear.load());
+ const bool localNeeded=visual::firstperson::effectiveEnabled()||(visual::freecamera::enabled()&&visual::freecamera::externalSession.load()&&visual::freecamera::bodyClear.load());
  const int localIndex=localNeeded&&frame.active?visual::localplayer::index():-1;
  source_entities::localRequestedIndex=localIndex>0?unsigned(localIndex):0;
  {[[maybe_unused]] visual::perf::Scope measure(visual::perf::Metric::EntityCapture);source_entities::onFrame(frame);}
@@ -52,7 +61,7 @@ std::string buildMenu(std::uintptr_t id){
   item(visual::logging::periodicDebugEnabled()?u8"日志级别：Debug（周期详细诊断开启）":u8"日志级别：Info（周期详细诊断关闭）",896)+
   item(u8"保存设置",101)+"}";
  auto page=visual::features::host().page(id);if(page)return *page;
- return "\"L4D2Visual 1.1.3\" {"+visual::features::host().rootItems()+
+ return "\"L4D2Visual " VISUAL_BUILD_VERSION "\" {"+visual::features::host().rootItems()+
   item(u8"菜单",9001)+item(u8"保存设置",101)+"}";
 }
 void action(std::uintptr_t id){
@@ -76,7 +85,7 @@ class Plugin final:public IL4NPlugin {
  void connect(){visual::lifetime::Guard guard;if(!guard)return;source_camera::shutdownListener=shutdownFromEngine;source_camera::logger=note;source_camera::frameListener=onFrame;source_camera::captureDemand=cameraCaptureNeeded;
  source_camera::actionPreRender=+[]{
    visual::lifetime::Guard guard;if(!guard)return;
-   visual::firstperson::compatibilityPreRender(visual::freecamera::requested.load(std::memory_order_acquire));
+   visual::firstperson::compatibilityPreRender(visual::freecamera::enabled());
 #ifdef VISUAL_FPB_ACTION_DIAGNOSTIC
    visual::firstperson::actiondiag::pre();
 #endif
@@ -117,6 +126,7 @@ class Plugin final:public IL4NPlugin {
     if(!previousDebug){last=lastPoll=0;previous.clear();}
     periodicDebug(previous,last,lastPoll,GetTickCount64());
    }
+   if(debug||previousDebug)visual::diagnostics::flushQueuedDebug();
    previousDebug=debug;
    std::this_thread::sleep_for(std::chrono::milliseconds(visual::features::host().pollInterval()));
   }
@@ -124,36 +134,65 @@ class Plugin final:public IL4NPlugin {
 
 static unsigned __stdcall workerMain(void*){try{diagnostics();}catch(...){}return 0;}
 public:
- Plugin(){HMODULE pinned=nullptr;if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_PIN,reinterpret_cast<LPCWSTR>(&note),&pinned)){visual::lifetime::requestStop();return;}note("=== L4D2Visual 1.1.3 startup ===");note("DLL directory: "+visual::diagnostics::path.parent_path().parent_path().u8string());source_camera::logger=note;visual::hudruntime::hud.configure(buildMenu,action,closed,notice,note,appearanceChanged);visual::features::install();
+ Plugin(){HMODULE pinned=nullptr;if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_PIN,reinterpret_cast<LPCWSTR>(&note),&pinned)){visual::lifetime::requestStop();return;}note("=== L4D2Visual " VISUAL_BUILD_VERSION " startup ===");note("DLL directory: "+visual::diagnostics::path.parent_path().parent_path().u8string());source_camera::logger=note;visual::hudruntime::hud.configure(buildMenu,action,closed,notice,note,appearanceChanged);visual::features::install();
   try{std::ifstream file(visual::diagnostics::path.parent_path()/L"hud.json");if(file){nlohmann::json j;file>>j;visual::logging::level.store(visual::logging::readLevel(j),std::memory_order_relaxed);visual::features::host().load(j);appearance.preset=std::min(3u,j.value("preset",0u));appearance.step=std::clamp(j.value("step",8u),1u,64u);appearance.opacity=std::clamp(j.value("opacity",.48f),.05f,1.f);appearance.font=std::clamp(j.value("font",22.f),12.f,48.f);appearance.x=j.value("x",8.f);appearance.y=j.value("y",14.f);appearance.f10=j.value("f10",false);appearance.centerY=j.value("centerY",true);visual::hudruntime::hud.loadAppearance(appearance);}}catch(const std::exception& e){note(std::string("HUD settings load failed: ")+e.what());}
   worker=reinterpret_cast<HANDLE>(_beginthreadex(nullptr,0,&workerMain,nullptr,0,nullptr));if(!worker){visual::lifetime::requestStop();note("Visual worker start failed");}}
  const char* GetName()override{return "L4D2Visual";}
- const char* GetVersion()override{return "1.1.3";}
+ const char* GetVersion()override{return VISUAL_BUILD_VERSION;}
  void OnModuleLoaded(const char* name,uintptr_t handle)override{visual::lifetime::Guard guard;if(!guard||!name)return;std::string n(name);if(n=="client"||n=="client.dll")source_camera::clientModule=reinterpret_cast<HMODULE>(handle);if(n=="engine"||n=="engine.dll")source_camera::engineModule=reinterpret_cast<HMODULE>(handle);note("Module loaded: "+n);connect();}
  void OnGameLaunch()override{visual::lifetime::Guard guard;if(!guard)return;note("OnGameLaunch");connect();}
  void OnD3DDeviceCreated(void* d,bool dxvk)override{visual::lifetime::Guard guard;if(!guard)return;note(std::string("OnD3DDeviceCreated dxvk=")+(dxvk?"yes":"no"));visual::hudruntime::created(static_cast<IDirect3DDevice9*>(d));}
- const char* RequestHudMenu(bool title)override{visual::lifetime::Guard guard;if(!guard)return nullptr;if(title)return "L4D2Visual 1.1.3";visual::hudruntime::hud.open();static std::string entry;std::ostringstream address;address<<"0x"<<std::hex<<reinterpret_cast<uintptr_t>(&openMenu);entry="\"L4D2Visual\" { \"打开视觉效果菜单\" { \"callback\" \""+address.str()+"\" } }";return entry.c_str();}
+ const char* RequestHudMenu(bool title)override{visual::lifetime::Guard guard;if(!guard)return nullptr;if(title)return "L4D2Visual " VISUAL_BUILD_VERSION "";visual::hudruntime::hud.open();static std::string entry;std::ostringstream address;address<<"0x"<<std::hex<<reinterpret_cast<uintptr_t>(&openMenu);entry="\"L4D2Visual\" { \"打开视觉效果菜单\" { \"callback\" \""+address.str()+"\" } }";return entry.c_str();}
  // Destructor/host teardown can run under Loader Lock: atomics only.
- void requestStop() noexcept {visual::lifetime::requestStop();visual::freecamera::apiLive=false;source_camera::frameListener=nullptr;}
- // Called by Source Shutdown or the explicit export, not static destruction.
- void stop(){
-  requestStop();if(stopStarted.exchange(true))return;
-  if(worker){if(WaitForSingleObject(worker,2500)!=WAIT_OBJECT_0){note("Visual shutdown deferred: worker not stopped; module retained");stopStarted=false;return;}CloseHandle(worker);worker=nullptr;}
-  const auto deadline=GetTickCount64()+1000;
+ void requestStop() noexcept {
+  if(!visual::lifetime::closing.exchange(true))shutdownPending=true;
+  visual::freecamera::apiLive=false;
+ }
+ // Called by Source Shutdown, a later Source frame or the explicit export.
+ void stop(bool wait=true){
+  requestStop();
+  if(stopStarted.exchange(true))return;
+  shutdownPending=true;
+  const auto deadline=GetTickCount64()+(wait?1000u:0u);
   while(visual::lifetime::callbacks.load()&&GetTickCount64()<deadline)Sleep(1);
-  if(visual::lifetime::callbacks.load()){note("Visual shutdown deferred: callbacks in flight; module retained");stopStarted=false;return;}
-  if(!visual::hudruntime::disconnect()){note("Visual shutdown deferred: Present Broker transaction active");stopStarted=false;return;}
-  visual::features::host().quiesce();visual::features::host().stop();visual::features::disconnectRender();source_entities::combatRequested=false;visual::modelpath::apply(false);visual::hudruntime::stop();visual::render::stop();source_entities::browseRequested=false;source_camera::shutdownListener=nullptr;source_camera::stop();
+  if(visual::lifetime::callbacks.load()){
+   if(wait)note("Visual shutdown deferred: callbacks in flight; module retained");
+   stopStarted=false;return;
+  }
+
+  // The Source frame owns native restoration. Complete it even if the
+  // diagnostics worker or Present transaction is still draining.
+  const bool gateRestored=visual::firstperson::native::disable();
+  visual::modelpath::apply(false);
+  if(!gateRestored||visual::modelpath::setting.owned){
+   if(wait)note("Visual shutdown deferred: native restoration unconfirmed");
+   stopStarted=false;return;
+  }
+  if(worker){
+   if(WaitForSingleObject(worker,wait?2500u:0u)!=WAIT_OBJECT_0){
+    if(wait)note("Visual shutdown deferred: worker not stopped; module retained");
+    stopStarted=false;return;
+   }
+   CloseHandle(worker);worker=nullptr;
+  }
+  if(!visual::hudruntime::disconnect(wait)){
+   if(wait)note("Visual shutdown deferred: Present Broker transaction active");
+   stopStarted=false;return;
+  }
+  visual::features::host().quiesce();visual::features::host().stop();visual::features::disconnectRender();source_entities::combatRequested=false;visual::hudruntime::stop();visual::render::stop();source_entities::browseRequested=false;source_camera::frameListener=nullptr;source_camera::shutdownListener=nullptr;source_camera::stop();
+  shutdownPending=false;
   source_camera::actionPreRender=nullptr;
  #ifdef VISUAL_FPB_ACTION_DIAGNOSTIC
   visual::render::actionDrawObserver=nullptr;visual::firstperson::actiondiag::flush(true);
  #endif
+  visual::diagnostics::flushQueuedDebug();
   note("Visual shutdown complete");
  }
  ~Plugin()override{requestStop();}
 };
 Plugin& instance(){static Plugin* object=new Plugin;return *object;}
 void shutdownFromEngine(){instance().stop();}
+void retryDeferredShutdown(){instance().stop(false);}
 }
 #if defined(__GNUC__) && !defined(_MSC_VER)
 // Explicit nine-slot MSVC x86 adapter, matching the reference plugin.

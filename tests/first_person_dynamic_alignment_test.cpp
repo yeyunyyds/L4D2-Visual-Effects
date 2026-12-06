@@ -62,6 +62,16 @@ int main(){
  camera.eye.z=75;
  auto restored=compute(rig,anchor,bones,camera,options,nullptr,2,123,1048,track);
  assert(restored.ok);assert(track.epoch==2);
+ // A rejected initial candidate cannot seed the horizontal filter.
+ Track rejected;
+ options.forward=20;
+ camera.eye={100,0,65};bones[2]=matrix(0,0,50);
+ assert(!compute(rig,anchor,bones,camera,options,nullptr,1,123,1100,rejected).ok);
+ assert(!rejected.active);
+ camera.eye.x=0;
+ auto firstValid=compute(rig,anchor,bones,camera,options,nullptr,1,123,1116,rejected);
+ assert(firstValid.ok&&std::abs(firstValid.translation.x-20)<.001f);
+ options.forward=0;
  // Missing/invalid compiled eye -> inverse bind fallback to head.
  rig.eyeLocal={0,0,200};
  auto fallback=discover(rig,5);

@@ -13,11 +13,15 @@
 #include <mutex>
 namespace visual::tank {
 inline std::atomic<bool> faulted{false};
-inline std::shared_ptr<const Result> emptyResult=std::make_shared<const Result>();
+struct PublishedResult : Result {
+ std::map<std::uint32_t,ObservedTimer> timers;
+ PublishedResult()=default;
+ PublishedResult(Result result,std::map<std::uint32_t,ObservedTimer> readings)
+  :Result(std::move(result)),timers(std::move(readings)){}
+};
+inline std::shared_ptr<const PublishedResult> emptyResult=std::make_shared<const PublishedResult>();
 inline std::shared_ptr<const Settings> options=std::make_shared<const Settings>();
-inline std::shared_ptr<const Result> snapshot=std::make_shared<const Result>();
-inline auto emptyObserved=std::make_shared<const std::map<std::uint32_t,ObservedTimer>>();
-inline std::shared_ptr<const std::map<std::uint32_t,ObservedTimer>> observedSnapshot=emptyObserved;
+inline std::shared_ptr<const PublishedResult> snapshot=emptyResult;
 inline std::mutex animationMutex;
 inline std::map<std::uint32_t,RenderAnchor> renderAnchors;
 // Render callbacks supply only entity-following positions. Animation semantics
@@ -117,7 +121,7 @@ inline void onFrame(const dango::GameCameraFrame& camera)try{
  static Predictor predictor;static std::shared_ptr<const Frame> previous;
  static std::uint32_t timerEpoch=0;static std::map<std::uint32_t,SwingStopwatch> timers;static std::map<std::uint32_t,LayerAttackDetector> layerDetectors;
  auto cfg=std::atomic_load(&options);auto frame=std::atomic_load(&source_entities::combatSnapshot);
- if(!cfg->enabled||!camera.active||faulted){frameCleanupPending=false;if(std::atomic_load(&observerIndex)!=emptyObserverIndex)std::atomic_store(&observerIndex,emptyObserverIndex);if(!previous&&std::atomic_load(&snapshot)==emptyResult)return;predictor.reset();previous.reset();timers.clear();layerDetectors.clear();{std::lock_guard<std::mutex> lock(animationMutex);renderAnchors.clear();}if(std::atomic_load(&observedSnapshot)!=emptyObserved)std::atomic_store(&observedSnapshot,emptyObserved);if(std::atomic_load(&snapshot)!=emptyResult)std::atomic_store(&snapshot,emptyResult);return;}
+ if(!cfg->enabled||!camera.active||faulted){frameCleanupPending=false;if(std::atomic_load(&observerIndex)!=emptyObserverIndex)std::atomic_store(&observerIndex,emptyObserverIndex);if(!previous&&std::atomic_load(&snapshot)==emptyResult)return;predictor.reset();previous.reset();timers.clear();layerDetectors.clear();{std::lock_guard<std::mutex> lock(animationMutex);renderAnchors.clear();}if(std::atomic_load(&snapshot)!=emptyResult)std::atomic_store(&snapshot,emptyResult);return;}
  frameCleanupPending=true;
  if(frame->epoch!=camera.epoch||camera.tick<frame->tick||camera.tick-frame->tick>250){std::atomic_store(&observerIndex,emptyObserverIndex);return;}
  refreshObserverIndex(frame);if(previous==frame)return;previous=frame;
@@ -140,11 +144,11 @@ inline void onFrame(const dango::GameCameraFrame& camera)try{
   o.cooldown=reading.remaining;readings[o.handle]=reading;nextTimers[o.handle]=watch;
  }
  layerDetectors=std::move(nextDetectors);
- timers=std::move(nextTimers);std::atomic_store(&observedSnapshot,std::make_shared<const std::map<std::uint32_t,ObservedTimer>>(std::move(readings)));
- std::atomic_store(&snapshot,std::make_shared<const Result>(std::move(out)));
+ timers=std::move(nextTimers);
+ std::atomic_store(&snapshot,std::make_shared<const PublishedResult>(std::move(out),std::move(readings)));
 }
 catch(...){faulted=true;std::atomic_store(&snapshot,emptyResult);}
-inline std::string menu(std::uintptr_t page=320){auto cfg=std::atomic_load(&options);auto f=std::atomic_load(&snapshot);auto p=std::atomic_load(&parameters);auto v=std::atomic_load(&visualSettings);auto observed=std::atomic_load(&observedSnapshot);
+inline std::string menu(std::uintptr_t page=320){auto cfg=std::atomic_load(&options);auto f=std::atomic_load(&snapshot);auto p=std::atomic_load(&parameters);auto v=std::atomic_load(&visualSettings);const auto& observed=f->timers;
  auto number=[](std::optional<float> n){return n?std::to_string(int(*n*10)/10.f):std::string(u8"未知");};
  auto displayLabel=!cfg->enabled?u8"显示内容（待开启总开关）":!cfg->draw?u8"显示内容（画面关）":(!v->showBar&&!v->showRange&&!v->showDirection&&!v->showTarget)?u8"显示内容（全部关闭）":u8"显示内容（画面开）";
  if(page==320)return menuPage(u8"Tank 预测",
@@ -153,7 +157,7 @@ inline std::string menu(std::uintptr_t page=320){auto cfg=std::atomic_load(&opti
  menuItem(cfg->warnBar?u8"进度条红色与红底：开":u8"进度条红色与红底：关",334)+menuItem(cfg->warnRange?u8"攻击范围红线：开":u8"攻击范围红线：关",335)+menuItem(cfg->warnFill?u8"攻击范围红色填充：开":u8"攻击范围红色填充：关",336)+menuItem(u8"保存设置",101)+menuRow(u8"仅检测本机存活求生者，按当前攻击扇区估算")+menuRow(u8"不按冷却判断，也不使用前瞻虚线；不保证实际命中")+menuRow(u8"计时条与范围提醒需开启对应显示项"));
  if(page==322)return menuPage(u8"Tank · 显示内容",
   menuItem(cfg->draw?u8"画面显示：开":u8"画面显示：关",331)+menuItem(v->showBar?u8"攻击计时条：开":u8"攻击计时条：关",372)+menuItem(v->showDirection?u8"朝向箭头：开":u8"朝向箭头：关",370)+menuItem(cfg->occludeHud?u8"计时条/箭头/范围：建筑遮挡 开":u8"计时条/箭头/范围：建筑遮挡 关",338)+menuItem(v->showRange?u8"攻击范围：开":u8"攻击范围：关",371)+menuItem(v->showTarget?u8"目标连线：开":u8"目标连线：关",373)+menuItem(u8"攻击范围内提醒",328)+menuItem(u8"样式与位置预览",321)+menuItem(u8"恢复 Tank 显示",364)+menuItem(u8"保存设置",101)+menuRow(u8"遮挡包含范围线/填充/前瞻虚线；目标连线不变")+menuRow(u8"实际显示须开启总开关"));
- if(page==323){std::string rows=menuRow(u8"当前检测 Tank："+std::to_string(f->tanks.size()));for(const auto& o:f->tanks){auto label=o.action.rfind("attack-layer:",0)==0?u8"正在出拳":o.action.rfind("throw-animation",0)==0?u8"正在投石":o.action.rfind("movement-animation",0)==0?u8"移动":o.action=="unknown"?u8"动作尚未识别":u8"待机或其他动作";rows+=menuRow("Tank #"+std::to_string(o.handle&4095)+" / "+label);auto e=observed->find(o.handle);rows+=menuRow(u8"估算剩余："+number(e==observed->end()?std::optional<float>{}:e->second.remaining)+u8" 秒");if(o.target)rows+=menuRow(std::string(o.target->source=="network-enemy"?u8"敌对目标：":o.target->source=="network-look-at"?u8"注视目标（仅参考）：":u8"朝向推测：")+o.target->name);if(warningRequested(*cfg))rows+=menuRow(!o.warning.known?u8"范围提醒：玩家或攻击范围数据不可用":std::string(o.warning.inside?u8"范围提醒：范围内 / 距离 ":u8"范围提醒：范围外 / 距离 ")+number(o.warning.distance));if(o.nearVerticalAim)rows+=menuRow(u8"竖直瞄准：暂不显示地面范围");}return menuPage(u8"Tank · 当前状态",rows+menuItem(u8"保存设置",101));}
+ if(page==323){std::string rows=menuRow(u8"当前检测 Tank："+std::to_string(f->tanks.size()));for(const auto& o:f->tanks){auto label=o.action.rfind("attack-layer:",0)==0?u8"正在出拳":o.action.rfind("throw-animation",0)==0?u8"正在投石":o.action.rfind("movement-animation",0)==0?u8"移动":o.action=="unknown"?u8"动作尚未识别":u8"待机或其他动作";rows+=menuRow("Tank #"+std::to_string(o.handle&4095)+" / "+label);auto e=observed.find(o.handle);rows+=menuRow(u8"估算剩余："+number(e==observed.end()?std::optional<float>{}:e->second.remaining)+u8" 秒");if(o.target)rows+=menuRow(std::string(o.target->source=="network-enemy"?u8"敌对目标：":o.target->source=="network-look-at"?u8"注视目标（仅参考）：":u8"朝向推测：")+o.target->name);if(warningRequested(*cfg))rows+=menuRow(!o.warning.known?u8"范围提醒：玩家或攻击范围数据不可用":std::string(o.warning.inside?u8"范围提醒：范围内 / 距离 ":u8"范围提醒：范围外 / 距离 ")+number(o.warning.distance));if(o.nearVerticalAim)rows+=menuRow(u8"竖直瞄准：暂不显示地面范围");}return menuPage(u8"Tank · 当前状态",rows+menuItem(u8"保存设置",101));}
  return menuPage(u8"Tank · 参数设置",menuItem(u8"位置前瞻："+std::to_string(cfg->horizonMs)+u8" 毫秒（切换）",333)+menuRow(u8"前摇："+number(p->windup)+u8" / 普通间隔："+number(p->interval))+menuRow(u8"手长参数："+number(p->range))+menuRow(u8"按游戏参数估算，不代表实际命中或安全窗口")+menuItem(u8"保存设置",101));
 }
 inline bool action(std::uintptr_t id){if(id!=330&&id!=331&&id!=333&&id!=334&&id!=335&&id!=336&&id!=338)return false;auto s=*std::atomic_load(&options);if(id==330){source_entities::resetRequested=true;s.enabled=!s.enabled;if(s.enabled){faulted=false;display::resumeRequested=true;}}if(id==331){s.draw=!s.draw;if(s.draw)display::resumeRequested=true;}if(id==334)s.warnBar=!s.warnBar;if(id==335)s.warnRange=!s.warnRange;if(id==336)s.warnFill=!s.warnFill;if(id==338)s.occludeHud=!s.occludeHud;if(id==333)s.horizonMs=s.horizonMs>=500?0:s.horizonMs+100;std::atomic_store(&options,std::make_shared<const Settings>(s));return true;}

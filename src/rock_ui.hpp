@@ -19,15 +19,35 @@ inline bool action(uintptr_t id){if(id<750||id>759)return false;auto s=*std::ato
  switch(id){case 750:s.enabled=!s.enabled;break;case 751:s.trajectory=!s.trajectory;break;case 752:s.landingCircle=!s.landingCircle;break;case 753:s.horizonMs=rocks::nextHorizon(s.horizonMs);break;case 754:s=rocks::Settings{};break;case 755:s.color=(s.color+1)%3;break;case 756:s.opacity=s.opacity>=.99f?.1f:s.opacity+.1f;break;case 757:s.lineWidth=s.lineWidth>=5?1:s.lineWidth+1;break;case 758:s.landingRadius=s.landingRadius>=96?8:s.landingRadius+8;break;case 759:s.landingOpacity=s.landingOpacity>=.79f?.1f:s.landingOpacity+.1f;break;default:break;}
  std::atomic_store(&rockruntime::options,std::make_shared<const rocks::Settings>(rocks::sanitize(s)));return true;
 }
-inline bool needed(){
- if(!rockruntime::active()||!foreground||displayGate.paused)return false;auto f=std::atomic_load(&rockruntime::snapshot);auto c=std::atomic_load(&source_camera::snapshot);auto now=GetTickCount64();
- if(f->epoch!=c->epoch||!dango::usableCamera(*c,now)||now<f->tick||now-f->tick>rocks::SampleLifetimeMs)return false;
- auto settings=std::atomic_load(&rockruntime::options);for(const auto& item:f->tracks){const auto& t=item.second;if(!rocks::visibleFlight(t,now))continue;if(settings->trajectory)return true;auto hit=f->landings.find(item.first);if(settings->landingCircle&&hit!=f->landings.end()&&rocks::landingSecondsFor(hit->second,*t.motion,now))return true;}return false;
+struct OverlayInput {
+ std::shared_ptr<const rocks::Settings> settings=std::atomic_load(&rockruntime::options);
+ std::shared_ptr<const rockruntime::Snapshot> result=std::atomic_load(&rockruntime::snapshot);
+ std::shared_ptr<const dango::GameCameraFrame> camera=std::atomic_load(&source_camera::snapshot);
+ std::uint64_t now=GetTickCount64();
+};
+inline bool needed(const OverlayInput& input){
+ const auto& s=*input.settings;
+ const auto& f=*input.result;
+ const auto& c=*input.camera;
+ const auto now=input.now;
+ if(!s.enabled||(!s.trajectory&&!s.landingCircle)||rockruntime::faulted||!foreground||displayGate.paused)return false;
+ if(f.epoch!=c.epoch||!dango::usableCamera(c,now)||now<f.tick||now-f.tick>rocks::SampleLifetimeMs)return false;
+ for(const auto& item:f.tracks){
+  const auto& t=item.second;
+  if(!rocks::visibleFlight(t,now))continue;
+  if(s.trajectory)return true;
+  auto hit=f.landings.find(item.first);
+  if(s.landingCircle&&hit!=f.landings.end()&&rocks::landingSecondsFor(hit->second,*t.motion,now))return true;
+ }
+ return false;
 }
+inline bool needed(){return needed(OverlayInput{});}
 
 inline bool project(const dango::GameCameraFrame& camera,dango::Vec3 p,float width,float height,ImVec2& out){dango::Vec3 ndc;if(!dango::transform(camera.worldToClip,p,ndc,true)||ndc.z<0||ndc.z>1||std::abs(ndc.x)>1.2f||std::abs(ndc.y)>1.2f)return false;out={(ndc.x+1)*width*.5f,(1-ndc.y)*height*.5f};return true;}
 inline void draw(float width,float height){try{
- if(!needed())return;auto frame=std::atomic_load(&rockruntime::snapshot);auto camera=std::atomic_load(&source_camera::snapshot);auto s=std::atomic_load(&rockruntime::options);auto now=GetTickCount64();
+ const OverlayInput input;
+ if(!needed(input))return;
+ const auto& frame=input.result;const auto& camera=input.camera;const auto& s=input.settings;const auto now=input.now;
  const ImVec4 palette[]={{.2f,1,.4f,s->opacity},{1,.65f,.15f,s->opacity},{.2f,.75f,1,s->opacity}};auto color=ImGui::ColorConvertFloat4ToU32(palette[s->color]);auto list=ImGui::GetBackgroundDrawList();
  for(const auto& item:frame->tracks){const auto& t=item.second;if(!rocks::visibleFlight(t,now))continue;
   auto found=frame->landings.find(item.first);auto impactSeconds=found==frame->landings.end()?std::optional<float>{}:rocks::landingSecondsFor(found->second,*t.motion,now);bool impact=bool(impactSeconds);

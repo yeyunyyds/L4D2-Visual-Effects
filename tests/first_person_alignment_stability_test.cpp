@@ -48,4 +48,18 @@ int main(){
  s.reset();
  assert(s.decide(true,5000)==C::Dynamic);
  assert(s.decide(false,4990)==C::Manual); // clock backwards invalidates history
+ // Drive the same frame admission used by the Studio caller.
+ using visual::firstperson::viewpolicy::DrawAlignment;
+ DrawAlignment draws;
+ assert(draws.decide(1,true,true,1000)==C::Dynamic);
+ assert(draws.decide(2,false,false,1050)==C::Manual);
+ assert(draws.accepts(2,true));
+ for(unsigned i=0;i<60;++i){
+  const auto frame=3+i;
+  const auto tick=1066+16*i;
+  draws.decide(frame,false,false,tick);
+  assert(draws.accepts(frame,true));
+  assert(draws.decide(frame,true,true,tick)==(i<5?C::Manual:C::Dynamic));
+  assert(!draws.accepts(frame,true));
+ }
 }

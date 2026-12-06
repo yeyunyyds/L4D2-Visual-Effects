@@ -19,7 +19,7 @@ inline modules::Module create(){modules::Module m;m.id="tank";m.menuOrder=2;
  m.needsTick=active;m.tick=tank::poll;m.pollInterval=[] {return std::atomic_load(&tank::options)->enabled?20u:200u;};
  m.load=[](const nlohmann::json& j){std::atomic_store(&tank::options,std::make_shared<const tank::Settings>(tank::readSettings(j)));std::atomic_store(&tank::visualSettings,std::make_shared<const tank::VisualSettings>(tank::readVisual(j)));};
  m.save=[](nlohmann::json& j){tank::writeSettings(j,*std::atomic_load(&tank::options));tank::writeVisual(j,*std::atomic_load(&tank::visualSettings));};
- m.pollOverlay=tank::pollDisplay;m.needsOverlay=tank::needed;m.drawOverlay=tank::draw;
+ m.pollOverlay=tank::pollDisplay;m.needsOverlay=[] {return tank::needed();};m.drawOverlay=tank::draw;
  m.unavailable=[](const char* reason){tank::display::stage=reason;};
  m.previewKeys=tank::visualPreviewKeys;m.preview=tank::visualPreview;
  return m;

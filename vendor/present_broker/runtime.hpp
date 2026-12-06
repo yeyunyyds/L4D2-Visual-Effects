@@ -322,8 +322,10 @@ struct Endpoint {
   try{
    ElectionLock election;if(!election.owned)return E_PENDING;
    if(token)return remote.device(token,d);
-   if(attempted)return E_FAIL;attempted=true;
+   if(attempted)return E_FAIL;
    bool found=false;Api selected{};if(!discover(selected,found))return E_FAIL;
+   // Discovery has not installed any callbacks and can be retried on a later device notice.
+   attempted=true;
    if(!found){
     HMODULE pinned=nullptr;if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_PIN,reinterpret_cast<LPCWSTR>(&getApi),&pinned))return E_FAIL;
     state.store(Starting,std::memory_order_release);

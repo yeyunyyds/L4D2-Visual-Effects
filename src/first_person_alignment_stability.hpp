@@ -41,4 +41,27 @@ struct AlignmentStability {
   return Choice::Manual;
  }
 };
+struct DrawAlignment {
+ AlignmentStability stability;
+ std::uint64_t frame=0;
+ bool submitted=false;
+ void reset() noexcept {*this=DrawAlignment{};}
+ bool accepts(std::uint64_t id,bool mainView) const noexcept {
+  return mainView&&(!submitted||frame!=id);
+ }
+ AlignmentStability::Choice decide(std::uint64_t id,bool mainView,bool valid,std::uint64_t now) noexcept {
+  if(!accepts(id,mainView)){
+   auto preview=stability;
+   const auto choice=preview.decide(valid,now);
+   // Expire an old transform after a sustained gap. Leave the current frame
+   // available so that a later verified draw can start or advance recovery.
+   if(!mainView&&!valid&&(!submitted||frame!=id)&&
+      stability.state==AlignmentStability::State::Dynamic&&
+      choice==AlignmentStability::Choice::Manual)stability=preview;
+   return choice;
+  }
+  frame=id;submitted=true;
+  return stability.decide(valid,now);
+ }
+};
 }
