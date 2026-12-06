@@ -16,9 +16,12 @@ inline void publishBodyDecorator(){
     host().decorateStudio(info,bones,origin,studioFlags,data,next);
   }:nullptr;
  }
-inline void publishObservers(){auto& h=host();
- render::modelObserver=h.observing()?+[](std::uint32_t header,int index,const dango::Vec3& origin){host().observeModel(header,index,origin);}:nullptr;
- render::studioObserver=h.observing()?+[](std::uint32_t header,std::uint32_t entity,const dango::Vec3& origin){host().observeStudio(header,entity,origin);}:nullptr;
+inline void publishObservers(){
+ // Tank is the only retained model observer. Game-frame demand selects the
+ // callbacks; the hot draw path no longer walks the generic module list.
+ const bool active=tankfeature::active()&&tank::hasObserverTargets();
+ render::modelObserver=active?&tank::observeModel:nullptr;
+ render::studioObserver=active?&tank::observeStudio:nullptr;
 }
 inline void finishRender(){publishBodyDecorator();publishObservers();}
 inline void disconnectRender(){render::modelObserver=nullptr;render::studioObserver=nullptr;render::studioDecorator=nullptr;}

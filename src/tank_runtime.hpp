@@ -69,10 +69,14 @@ inline void refreshObserverIndex(const std::shared_ptr<const Frame>& frame){
  std::atomic_store(&observerIndex,std::shared_ptr<const ObserverIndex>(std::move(next)));
 }
 inline void observeModel(std::uint32_t,int index,const Vec3& origin){
- if(faulted||!std::atomic_load(&options)->enabled)return;auto frame=std::atomic_load(&source_entities::combatSnapshot);auto camera=std::atomic_load(&source_camera::snapshot);auto now=GetTickCount64();
- if(!camera->active||camera->epoch!=frame->epoch||now<frame->tick||now-frame->tick>250)return;
- auto targets=std::atomic_load(&observerIndex);if(targets->frame!=frame||index<0)return;
+ // The verified index is the cheap rejection path for ordinary model draws.
+ if(index<0)return;
+ auto targets=std::atomic_load(&observerIndex);
  auto found=targets->byIndex.find(unsigned(index));if(found==targets->byIndex.end())return;
+ if(faulted||!std::atomic_load(&options)->enabled)return;
+ auto frame=std::atomic_load(&source_entities::combatSnapshot);if(targets->frame!=frame)return;
+ auto camera=std::atomic_load(&source_camera::snapshot);auto now=GetTickCount64();
+ if(!camera->active||camera->epoch!=frame->epoch||now<frame->tick||now-frame->tick>250)return;
  const auto& r=*found->second;{
   if(!source_entities::list)return;auto object=std::uint32_t(reinterpret_cast<std::uintptr_t>(source_entities::list));auto entries=std::uint32_t(std::int64_t(object)+source_entities::profile::EntryBaseDelta);source_entities::wire::Entry entry;
   if(source_entities::wire::load(source_entities::reader,entries+r.index*sizeof(entry),entry)&&entry.entity&&entry.serial==r.serial)observeAnchor(r,frame->epoch,origin);
@@ -82,17 +86,18 @@ inline void observeModel(std::uint32_t,int index,const Vec3& origin){
 // hook too, even while stretching is off. Resolve only Tank renderables via the
 // already-validated tiny getter and full entity serial. Never issue GPU commands.
 inline void observeStudio(std::uint32_t,std::uint32_t renderable,const Vec3& origin){
- if(faulted||!std::atomic_load(&options)->enabled)return;
- auto camera=std::atomic_load(&source_camera::snapshot);auto frame=std::atomic_load(&source_entities::combatSnapshot);auto now=GetTickCount64();
- if(!camera->active||frame->epoch!=camera->epoch||now<frame->tick||now-frame->tick>250||!source_entities::list)return;
  if(!renderable)return;
  auto targets=std::atomic_load(&observerIndex);
- if(targets->frame!=frame||targets->byIndex.empty())return;
+ if(targets->byIndex.empty())return;
  auto hit=targets->byRenderable.find(renderable);
  const Record* record=hit==targets->byRenderable.end()?nullptr:hit->second;
- // A complete verified index makes ordinary Studio draws cheap. Preserve
- // the old decoded-getter path whenever a target layout was not established.
+ // A complete verified index rejects other models before camera, settings,
+ // time and combat snapshot reads. Incomplete layouts retain the old fallback.
  if(!record&&targets->renderablesComplete)return;
+ if(faulted||!std::atomic_load(&options)->enabled)return;
+ auto frame=std::atomic_load(&source_entities::combatSnapshot);if(targets->frame!=frame)return;
+ auto camera=std::atomic_load(&source_camera::snapshot);auto now=GetTickCount64();
+ if(!camera->active||frame->epoch!=camera->epoch||now<frame->tick||now-frame->tick>250||!source_entities::list)return;
  auto base=drawcontext::resolveBase(renderable);
  if(!base)return;
  if(!record){

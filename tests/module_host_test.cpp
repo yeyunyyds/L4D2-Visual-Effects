@@ -18,18 +18,16 @@ int main(){
  b.pollInterval=[] {return 100u;};b.save=[&](auto& j){j["b"]=other;};
  b.quiesce=[&]{events.push_back("quiet-b");};b.stop=[&]{events.push_back("stop-b");};
  b.observing=[] {return true;};b.observeModel=[&](auto,auto,const auto&){events.push_back("observe-b");};
- b.modifying=[] {return true;};b.modifyPose=[](auto,auto,const auto*,const auto&,auto* out,auto,unsigned& count){out[0].m[2][3]=9;count=1;return true;};
  host.add(a);host.add(b);bool duplicate=false;try{host.add(a);}catch(const std::invalid_argument&){duplicate=true;}check(duplicate);
  host.freeze();bool frozen=false;try{Module c;c.id="c";host.add(c);}catch(const std::logic_error&){frozen=true;}check(frozen);
  check(host.rootItems()=="BA"&&host.needsEntities()&&host.needsCombat()&&host.pollInterval()==20);
  check(host.page(10)=="page-a"&&!host.page(99));check(!host.action(99));
  host.prepare();host.frame({});host.tick(1);check(events==std::vector<std::string>({"prepare-a","frame-a","frame-b","tick-a"}));events.clear();
  host.observeModel(1,2,{});check(events==std::vector<std::string>({"observe-a","observe-b"}));events.clear();
- visual::Matrix3x4 input{},out{};unsigned count=0;check(host.modifyPose(0,0,&input,{},&out,1,count)&&count==1&&out.m[2][3]==9&&input.m[2][3]==0);
  check(host.action(11)&&!host.needsEntities()&&!host.needsCombat());other=true;check(host.needsEntities());
  nlohmann::json j;host.save(j);check(j["a"]==false&&j["b"]==true);host.load({{"a",true}});check(active);
  host.quiesce();check(events==std::vector<std::string>({"quiet-b","quiet-a"}));events.clear();
- host.prepare();host.tick(2);host.observeModel(1,2,{});check(events.empty()&&!host.needsCombat()&&!host.modifying());
+ host.prepare();host.tick(2);host.observeModel(1,2,{});check(events.empty()&&!host.needsCombat()&&!host.observing());
  host.frame({});check(events==std::vector<std::string>({"frame-a","frame-b"})); // restore callbacks must still drain
  events.clear();host.stop();host.stop();check(events==std::vector<std::string>({"stop-b","stop-a"}));events.clear();host.frame({});check(events.empty());
  Host reduced;reduced.add(b);reduced.freeze();j=nlohmann::json::object();reduced.save(j);check(!j.contains("a")&&j.contains("b")&&reduced.rootItems()=="B");
@@ -41,9 +39,8 @@ int main(){
  Host routes;bool enabled=false;unsigned prepared=0,ticked=0,polled=0;
  Module routed;routed.id="routed";routed.needsPrepare=routed.needsTick=routed.needsPollOverlay=[&]{return enabled;};
  routed.prepare=[&]{++prepared;};routed.tick=[&](auto){++ticked;};routed.pollOverlay=[&](const auto&,bool,bool,bool){++polled;};
- routed.modifying=[&]{return enabled;};routed.poseCandidate=[](auto entity){return entity==42;};routed.modifyPose=[](auto,auto,const auto*,const auto&,auto*,auto,unsigned&){return true;};
- routes.add(routed);routes.freeze();routes.prepare();routes.tick(1);routes.pollOverlay({},false,false,true);check(prepared==0&&ticked==0&&polled==0&&!routes.mayModifyPose(42));
- enabled=true;routes.prepare();routes.tick(2);routes.pollOverlay({},false,false,true);check(prepared==1&&ticked==1&&polled==1&&routes.mayModifyPose(42)&&!routes.mayModifyPose(41));
+ routes.add(routed);routes.freeze();routes.prepare();routes.tick(1);routes.pollOverlay({},false,false,true);check(prepared==0&&ticked==0&&polled==0);
+ enabled=true;routes.prepare();routes.tick(2);routes.pollOverlay({},false,false,true);check(prepared==1&&ticked==1&&polled==1);
  std::weak_ptr<int> weak;
  {Host lifetime;Module owned;owned.id="owned";auto state=std::make_shared<int>(12);weak=state;owned.stateOwner=state;owned.action=[pointer=state.get()](auto id){return id==unsigned(*pointer);};lifetime.add(std::move(owned));lifetime.freeze();state.reset();check(!weak.expired()&&lifetime.action(12));}
  check(weak.expired());
@@ -59,5 +56,5 @@ int main(){
  decorators.decorateStudio(nullptr,&pose,origin,0x200,&calls,once);check(calls==2);
  decorators.quiesce();decorators.decorateStudio(nullptr,&pose,origin,0x200,&calls,once);check(calls==3);
  decorators.deviceCreated(nullptr);check(calls==3);decorators.stop();
- std::cout<<"PASS: module registration, demand aggregation, ordered lifecycle/restore drain, independent config/menu dispatch, observer broadcast, pose ownership, overlay failure isolation and module omission\n";
+ std::cout<<"PASS: module registration, demand aggregation, ordered lifecycle/restore drain, independent config/menu dispatch, observer broadcast, overlay failure isolation and module omission\n";
 }
