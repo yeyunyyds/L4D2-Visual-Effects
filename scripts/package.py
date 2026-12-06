@@ -3,7 +3,9 @@
 Redistribution notices and full license terms are appended to the existing
 README.md, so extracting bin/ only installs the plugin and its config.
 """
+import argparse
 from pathlib import Path
+import re
 import subprocess
 import zipfile
 
@@ -11,12 +13,20 @@ root = Path(__file__).resolve().parents[1]
 binary = root / "build/L4D2Visual.dll"
 if not binary.is_file():
     raise SystemExit("Build the DLL first")
-output = root / "build/L4D2Visual-1.1.3.zip"
+parser = argparse.ArgumentParser()
+parser.add_argument("--candidate", help="Package a test DLL and preserve existing settings")
+candidate = parser.parse_args().candidate
+if candidate and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+-rc[0-9]+", candidate):
+    parser.error("--candidate must have the form X.Y.Z-rcN")
+version = candidate or "1.1.3"
+output = root / f"build/L4D2Visual-{version}.zip"
 
 files = {
-    "bin/neko/plugins/L4D2Visual/hud.json": root / "defaults/hud.default.json",
     "bin/neko/plugins/L4D2Visual.dll": binary,
 }
+
+if not candidate:
+    files["bin/neko/plugins/L4D2Visual/hud.json"] = root / "defaults/hud.default.json"
 
 # Keep full license texts distributed with the binary, without adding license
 # files (or a licenses/ folder) to the installed game directory.
@@ -28,7 +38,7 @@ notices = [
     ("Dear ImGui MIT terms", root / "vendor/imgui/LICENSE.txt"),
 ]
 
-readme = (root / "docs/INSTALL.md").read_text(encoding="utf-8")
+readme = (root / ("docs/runtime-candidate.md" if candidate else "docs/INSTALL.md")).read_text(encoding="utf-8")
 try:
     revision = subprocess.check_output(
         ["git", "rev-parse", "HEAD"], cwd=root, text=True
@@ -37,7 +47,10 @@ except (OSError, subprocess.CalledProcessError):
     revision = "source archive"
 
 readme += "\nSource commit: " + revision + "\n"
-readme += "\nv1.1.3 official release. Replace only the DLL, keep hud.json; modes Off/Guess/Hybrid/Native. Use matching DangoMusic Broker V1 for shared transactions. Info is default; enable Debug for bounded support logs.\n"
+if candidate:
+    readme += f"\nCandidate version: {candidate}\n"
+else:
+    readme += "\nv1.1.3 official release. Replace only the DLL, keep hud.json; modes Off/Guess/Hybrid/Native. Use matching DangoMusic Broker V1 for shared transactions. Info is default; enable Debug for bounded support logs.\n"
 readme += "\n---\n\n# 版权声明和许可证原文 / Legal notices and licenses\n"
 readme += (
     "\nThe full licenses and third-party attribution are preserved here "

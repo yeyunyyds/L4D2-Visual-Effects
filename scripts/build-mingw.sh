@@ -7,6 +7,10 @@ if ! command -v "$compiler" >/dev/null && [[ -x /workspace/tools/mingw/usr/bin/i
   compiler=/workspace/tools/mingw/usr/bin/i686-w64-mingw32-g++-posix
 fi
 perf_flags=()
+if [[ -n "${VISUAL_BUILD_VERSION:-}" ]]; then
+  [[ "$VISUAL_BUILD_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc[0-9]+$ ]] || { echo "Invalid candidate version" >&2; exit 1; }
+  perf_flags+=("-DVISUAL_BUILD_VERSION=\"$VISUAL_BUILD_VERSION\"")
+fi
 if [[ "${VISUAL_PERF_DIAGNOSTICS:-0}" == 1 ]]; then perf_flags+=(-DVISUAL_PERF_DIAGNOSTICS); fi
 if [[ "${VISUAL_FPB_ACTION_DIAGNOSTIC:-0}" == 1 ]]; then perf_flags+=(-DVISUAL_FPB_ACTION_DIAGNOSTIC); fi
 if [[ "${VISUAL_STRIP:-1}" == 1 && "${VISUAL_FPB_ACTION_DIAGNOSTIC:-0}" != 1 && "${VISUAL_PERF_DIAGNOSTICS:-0}" != 1 ]]; then perf_flags+=(-s); fi

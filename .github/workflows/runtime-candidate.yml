@@ -1,0 +1,55 @@
+name: Runtime candidate v1.1.4-rc1
+on:
+  push:
+    branches: [visual/runtime-reliability]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: runtime-candidate-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  VISUAL_BUILD_VERSION: 1.1.4-rc1
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-i686-posix
+      - name: Run regression suite
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: bash scripts/test.sh
+      - name: Build and verify Windows x86 package
+        env:
+          CXX_X86: i686-w64-mingw32-g++-posix
+        run: bash scripts/build-runtime-candidate.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: L4D2Visual-1.1.4-rc1
+          path: |
+            build/L4D2Visual-1.1.4-rc1.zip
+            build/L4D2Visual-1.1.4-rc1.zip.sha256
+            build/L4D2Visual-1.1.4-rc1-source.zip
+          if-no-files-found: error
+      - run: bash scripts/build-present-broker-smoke.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runtime-candidate-broker-smoke
+          path: build/broker-smoke/
+          if-no-files-found: error
+  broker-smoke:
+    runs-on: windows-latest
+    needs: candidate
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: runtime-candidate-broker-smoke
+      - name: Test both Broker host orders
+        run: |
+          .\present-broker-smoke.exe visual
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\present-broker-smoke.exe dango
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
