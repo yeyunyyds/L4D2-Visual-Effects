@@ -210,7 +210,8 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
   if(cfg->compatibilityMode==CompatibilityMode::Native){
    const auto read=action==1?nativecamera::Decision{}:nativecamera::sample(entry.entity);
    if(action==1)nativecamera::resetDecision();
-   const int nativeMode=nativecontext::observePlayerMode(entry.entity,read.input,read.player,read.rawVeto,nativecamera::decisionActiveSlot.load());
+   nativecontext::recordCameraEvidence(action,read.input,read.player,nativecamera::decisionInputReason.load());
+   const int nativeMode=action==1?-1:nativecontext::observePlayerMode(entry.entity,read.input,read.player,read.rawVeto,nativecamera::decisionActiveSlot.load());
    viewed=viewcompat::detectNative(camera,origin,actualShoulder,action,read.input,read.player,read.rawVeto,nativeMode);
   }else if(cfg->compatibilityMode==CompatibilityMode::Hybrid)
    viewed=viewcompat::detectTest(camera,origin,actualShoulder,action);

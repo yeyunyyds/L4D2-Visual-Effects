@@ -53,23 +53,15 @@ inline void refreshObserverIndex(const std::shared_ptr<const Frame>& frame){
  next->renderablesComplete=source_entities::list&&source_camera::clientModule;
  const auto object=std::uint32_t(reinterpret_cast<std::uintptr_t>(source_entities::list));
  const auto entries=std::uint32_t(std::int64_t(object)+source_entities::profile::EntryBaseDelta);
- const auto image=std::uint32_t(reinterpret_cast<std::uintptr_t>(source_camera::clientModule));
- using namespace visual::firstperson::branch;
  for(const auto& r:frame->records)if(tank(r)){
   next->byIndex.emplace(r.index,&r);
   source_entities::wire::Entry entry{};
-  if(!source_entities::list||!source_entities::wire::load(source_entities::reader,entries+r.index*sizeof(entry),entry)||!entry.entity||entry.serial!=r.serial){next->renderablesComplete=false;continue;}
+  if(!source_entities::list||!source_entities::wire::load(source_entities::reader,entries+r.index*sizeof(entry),entry)||!entry.entity||entry.serial!=r.serial){next->renderablesComplete=false;++nativecontext::tankIndexRejected;continue;}
   next->byBase.emplace(entry.entity,&r);
-  std::uint32_t primary=0,secondary=0,col=0;
   const auto candidate=entry.entity+4;
-  // The profiled C_TerrorPlayer layout is also used by FPB. Verify the
-  // actual object tables and getter before using it to reject other draws.
-  if(!image||r.className!="CTerrorPlayer"||
-     !source_entities::wire::load(source_entities::reader,entry.entity,primary)||primary!=image+PrimaryTableRva||
-     !source_entities::wire::load(source_entities::reader,candidate,secondary)||secondary!=image+RenderableTableRva||
-     !source_entities::wire::load(source_entities::reader,secondary-4,col)||col!=image+RenderableColRva||
+  if(nativecontext::verifiedTankLayout(entry.entity)==nativecontext::TankLayout::Unknown||
      drawcontext::resolveBase(candidate)!=std::optional<std::uint32_t>{entry.entity}){
-   next->renderablesComplete=false;continue;
+   next->renderablesComplete=false;++nativecontext::tankIndexRejected;continue;
   }
   next->byRenderable.emplace(candidate,&r);
  }
@@ -146,6 +138,7 @@ inline void refreshNativeAnchors(const std::shared_ptr<const Frame>& frame,const
    const bool valid=nativecontext::tankAnchor(pair.first,origin);
    value.position=origin;
    if(!valid||!rec.networkOrigin||!validRenderAnchor(value,frame->epoch,rec.handle,camera.tick,*rec.networkOrigin)){
+    if(valid)nativecontext::countReason("origin bounds",nativecontext::tankLabels,nativecontext::tankReject);
     allReady=false;next.emplace(rec.handle,q);continue;
    }
    auto draw=mainDrawAnchors.find(rec.handle);
@@ -153,7 +146,7 @@ inline void refreshNativeAnchors(const std::shared_ptr<const Frame>& frame,const
     ++nativecontext::anchorChecks;const bool same=dango::length(origin-draw->second.second)<=2.f;
     if(!same)++nativecontext::anchorMismatch;
     q.compare(token,same);
-   }
+   }else ++nativecontext::anchorNoComparison;
    if(q.ready()){renderAnchors[rec.handle]=value;++nativecontext::anchorNative;}
   }
   allReady=allReady&&q.ready();next.emplace(rec.handle,q);
