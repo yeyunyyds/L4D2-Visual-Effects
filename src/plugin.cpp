@@ -48,6 +48,8 @@ void onFrame(const dango::GameCameraFrame& frame){
  {[[maybe_unused]] visual::perf::Scope measure(visual::perf::Metric::EntityCapture);source_entities::onFrame(frame);if(frame.active&&(visual::firstperson::effectiveEnabled()||visual::features::host().needsCombat()))visual::nativecontext::prepare();}
  {[[maybe_unused]] visual::perf::Scope measure(visual::perf::Metric::ModuleFrame);modules.frame(frame);}
  visual::features::finishRender();
+ static const char* lastNativeStatus=nullptr;const auto currentNativeStatus=visual::nativecontext::status.load();
+ if(currentNativeStatus!=lastNativeStatus){lastNativeStatus=currentNativeStatus;note("Native context: "+visual::nativecontext::report());}
 #ifdef VISUAL_FPB_ACTION_DIAGNOSTIC
  visual::firstperson::actiondiag::post(frame);
 #endif
@@ -180,6 +182,7 @@ public:
   visual::render::actionDrawObserver=nullptr;visual::firstperson::actiondiag::flush(true);
  #endif
   visual::diagnostics::flushQueuedDebug();
+  note("Native context final: "+visual::nativecontext::report()+" classCache="+std::to_string(source_entities::classCacheHits.load())+"/"+std::to_string(source_entities::classCacheMisses.load()));
   note("Visual shutdown complete");
  }
  ~Plugin()override{requestStop();}

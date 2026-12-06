@@ -66,6 +66,7 @@ if(id==860){auto s=std::atomic_load(&visual::firstperson::options);return "\"第
   row("Native gate phase: "+std::string(visual::firstperson::gatepolicy::label(visual::firstperson::native::phase.load())))+
   row("Native gate restoration verified: "+std::to_string(visual::firstperson::native::restoredVerified.load()))+
   row(std::string("Native gate detail: ")+visual::firstperson::native::state.load())+
+  row("Native context: "+visual::nativecontext::report())+
   row("Body Studio matches/shifts/rejects: "+std::to_string(visual::firstperson::effects::matched.load())+"/"+std::to_string(visual::firstperson::effects::shifted.load())+"/"+std::to_string(visual::firstperson::effects::shiftRejected.load()))+
   row("Head branch applied/rejected: "+std::to_string(visual::firstperson::effects::headHidden.load())+"/"+std::to_string(visual::firstperson::effects::headRejected.load()))+
   row("Arm branch applied/rejected: "+std::to_string(visual::firstperson::effects::armsHidden.load())+"/"+std::to_string(visual::firstperson::effects::armsRejected.load()))+

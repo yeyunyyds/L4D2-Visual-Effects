@@ -24,7 +24,7 @@ inline void prepare(){
  const auto b=uint32_t(reinterpret_cast<uintptr_t>(m));
  if(image.load()==b)return;
  image=0;viewProfile=false;modeProfile=false;tankProfile=false;status="profile rejected";
- if(!visual::verifiedModuleFile(m,"4d01ed9fb856d57ce549b8587c386f361083ee581b001295fac0eff4c835d52d"))return;
+ if(!visual::verifiedModuleFile(m,"4d01ed9fb856d57ce549b8587c386f361083ee581b001295fac0eff4c835d52d")){image=b;return;}
  uint8_t writeId[]={0x89,0x15,0,0,0,0};auto addr=b+ViewId;std::memcpy(writeId+2,&addr,4);
  uint8_t writeAccess[]={0xc6,0x05,0,0,0,0,1};addr=b+Access;std::memcpy(writeAccess+2,&addr,4);
  viewProfile=getter(b,0x1c9e10,0xa1,ViewId)&&getter(b,0x1c9e00,0xa0,Access)&&
@@ -54,8 +54,9 @@ inline bool readView(NativeView& out){
 struct DrawSample {bool camera=false,secondary=false,native=false;};
 inline DrawSample sample(uint32_t epoch,GameCameraFrame& frame,CameraPose& pose){
  static thread_local Agreement policy;
- policy.reset(epoch);
+ if(policy.epoch!=epoch){policy.reset(epoch);if(viewProfile)status="shadow comparison";}
  const auto legacy=[&](){++fallbacks;return source_camera::sampleDuringDraw(frame,&pose)&&frame.epoch==epoch;};
+ if(policy.blocked)return {legacy(),false,false};
  NativeView v;if(!readView(v))return {legacy(),false,false};
  if(v.id!=0){if(policy.trusted()){++secondarySkips;return {false,true,false};}return {legacy(),false,false};}
  const auto token=source_camera::renderBegins.load(std::memory_order_relaxed);
@@ -69,6 +70,7 @@ inline DrawSample sample(uint32_t epoch,GameCameraFrame& frame,CameraPose& pose)
 }
 // Local, living, non-observer subset of the verified GetPlayerRenderMode semantics.
 // No new game calls: existing checked Input/player results remain authoritative.
+inline std::string report(){return std::string(status.load())+" native="+std::to_string(nativeSamples.load())+" compared="+std::to_string(comparisons.load())+" mismatches="+std::to_string(disagreements.load())+" secondary="+std::to_string(secondarySkips.load())+" fallback="+std::to_string(fallbacks.load())+" playerMode="+std::to_string(playerMode.load())+" tank="+std::to_string(tankHits.load())+"/"+std::to_string(tankChecks.load());}
 inline void observePlayerMode(uint32_t entity,int input,int player,bool rawVeto){
  playerMode=-1;const auto b=image.load();if(!b||!modeProfile||!entity)return;
  std::array<uint32_t,2> local{};int observer=-1;uint8_t hltv=1;

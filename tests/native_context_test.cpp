@@ -6,7 +6,8 @@ int main(){
  Agreement a;a.reset(1);
  for(unsigned i=1;i<=23;++i){a.observe(i,true);a.observe(i,true);assert(!a.trusted());}
  a.observe(24,true);assert(a.trusted());a.observe(25,false);assert(!a.trusted());
- for(unsigned i=26;i<100;++i)a.observe(i,true);assert(!a.trusted());
+ for(unsigned i=26;i<100;++i){a.observe(i,true);}
+ assert(!a.trusted());
  a.reset(1);assert(!a.trusted());a.reset(2);assert(!a.blocked&&a.matches==0);
  dango::inventory::ClassIdentity c{1,2,3,4,5,1000};
  assert(c.matches(1,2,3,5,1999));assert(!c.matches(1,2,3,5,2000));

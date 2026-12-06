@@ -1,5 +1,5 @@
-#include "native_context.hpp"
 #pragma once
+#include "native_context.hpp"
 // FPB validates local CTerrorPlayer identity then opens the verified native
 // DrawModel branch. There is no observational ShouldDraw[3] hook.
 #include <atomic>
