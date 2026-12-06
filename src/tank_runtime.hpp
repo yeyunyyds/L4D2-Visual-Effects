@@ -25,12 +25,18 @@ inline std::shared_ptr<const Settings> options=std::make_shared<const Settings>(
 inline std::shared_ptr<const PublishedResult> snapshot=emptyResult;
 inline std::mutex animationMutex;
 inline std::map<std::uint32_t,RenderAnchor> renderAnchors;
+inline std::map<std::uint32_t,std::pair<std::uint64_t,Vec3>> mainDrawAnchors;
+inline std::map<std::uint32_t,nativecontext::AnchorQualification> anchorQualifications;
+inline std::atomic<bool> nativeAnchorsReady{false};
+inline std::uint32_t anchorEpoch=0;
 // Render callbacks supply only entity-following positions. Animation semantics
 // come directly from the known sequence catalog and sampled network overlays.
 inline void observeAnchor(const Record& record,std::uint32_t epoch,const Vec3& origin){
  auto now=GetTickCount64();RenderAnchor pose{epoch,record.handle,now,origin};
  if(!record.networkOrigin||!validRenderAnchor(pose,epoch,record.handle,now,*record.networkOrigin))return;
+ nativecontext::NativeView view{};const bool main=nativecontext::readView(view)&&view.id==0;
  std::lock_guard<std::mutex> lock(animationMutex);if(renderAnchors.size()>16)renderAnchors.clear();renderAnchors[record.handle]=pose;
+ if(main){if(mainDrawAnchors.size()>16)mainDrawAnchors.clear();mainDrawAnchors[record.handle]={source_camera::renderBegins.load(),origin};}
 }
 struct ObserverIndex {
  std::shared_ptr<const Frame> frame;
@@ -122,16 +128,47 @@ inline void observeStudio(std::uint32_t,std::uint32_t renderable,const Vec3& ori
  if(source_entities::wire::load(source_entities::reader,entries+record->index*sizeof(entry),entry)&&entry.entity==*base&&entry.serial==record->serial)observeAnchor(*record,frame->epoch,origin);
 
 }
+// Qualify each live handle separately. Compare only same-frame main-view
+// observations; invisible Tanks need no fresh anchor. On any mismatch or
+// missing validated origin, keep/reinstall Engine fallback.
+inline void refreshNativeAnchors(const std::shared_ptr<const Frame>& frame,const dango::GameCameraFrame& camera){
+ if(anchorEpoch!=camera.epoch){anchorEpoch=camera.epoch;anchorQualifications.clear();}
+ const auto indexed=std::atomic_load(&observerIndex);const auto token=source_camera::renderBegins.load();
+ bool allReady=!indexed->byIndex.empty()&&indexed->byBase.size()==indexed->byIndex.size();
+ std::map<uint32_t,nativecontext::AnchorQualification> next;
+ std::lock_guard<std::mutex> lock(animationMutex);
+ for(const auto& pair:indexed->byBase){
+  const auto& rec=*pair.second;auto q=anchorQualifications[rec.handle];
+  const int rendered=nativecontext::tankRendered(pair.first,rec.index,rec.serial);
+  if(rendered<0){allReady=false;next.emplace(rec.handle,q);continue;}
+  if(rendered==1){
+   Vec3 origin{};RenderAnchor value{frame->epoch,rec.handle,camera.tick,{}};
+   const bool valid=nativecontext::tankAnchor(pair.first,origin);
+   value.position=origin;
+   if(!valid||!rec.networkOrigin||!validRenderAnchor(value,frame->epoch,rec.handle,camera.tick,*rec.networkOrigin)){
+    allReady=false;next.emplace(rec.handle,q);continue;
+   }
+   auto draw=mainDrawAnchors.find(rec.handle);
+   if(draw!=mainDrawAnchors.end()&&draw->second.first==token){
+    ++nativecontext::anchorChecks;const bool same=dango::length(origin-draw->second.second)<=2.f;
+    if(!same)++nativecontext::anchorMismatch;
+    q.compare(token,same);
+   }
+   if(q.ready()){renderAnchors[rec.handle]=value;++nativecontext::anchorNative;}
+  }
+  allReady=allReady&&q.ready();next.emplace(rec.handle,q);
+ }
+ anchorQualifications=std::move(next);nativeAnchorsReady=allReady;
+}
 inline bool frameCleanupPending=false; // game callback only
 inline void onFrame(const dango::GameCameraFrame& camera)try{
  static Predictor predictor;static std::shared_ptr<const Frame> previous;
  static std::uint32_t timerEpoch=0;static std::map<std::uint32_t,SwingStopwatch> timers;static std::map<std::uint32_t,LayerAttackDetector> layerDetectors;
  auto cfg=std::atomic_load(&options);auto frame=std::atomic_load(&source_entities::combatSnapshot);
- if(!cfg->enabled||!camera.active||faulted){frameCleanupPending=false;if(std::atomic_load(&observerIndex)!=emptyObserverIndex)std::atomic_store(&observerIndex,emptyObserverIndex);if(!previous&&std::atomic_load(&snapshot)==emptyResult)return;predictor.reset();previous.reset();timers.clear();layerDetectors.clear();{std::lock_guard<std::mutex> lock(animationMutex);renderAnchors.clear();}if(std::atomic_load(&snapshot)!=emptyResult)std::atomic_store(&snapshot,emptyResult);return;}
+ if(!cfg->enabled||!camera.active||faulted){nativeAnchorsReady=false;anchorQualifications.clear();frameCleanupPending=false;if(std::atomic_load(&observerIndex)!=emptyObserverIndex)std::atomic_store(&observerIndex,emptyObserverIndex);if(!previous&&std::atomic_load(&snapshot)==emptyResult)return;predictor.reset();previous.reset();timers.clear();layerDetectors.clear();{std::lock_guard<std::mutex> lock(animationMutex);renderAnchors.clear();mainDrawAnchors.clear();}if(std::atomic_load(&snapshot)!=emptyResult)std::atomic_store(&snapshot,emptyResult);return;}
  frameCleanupPending=true;
- if(frame->epoch!=camera.epoch||camera.tick<frame->tick||camera.tick-frame->tick>250){std::atomic_store(&observerIndex,emptyObserverIndex);return;}
- refreshObserverIndex(frame);if(previous==frame)return;previous=frame;
- auto observed=std::atomic_load(&observerIndex);for(const auto& pair:observed->byBase){const auto& r=*pair.second;nativecontext::tankRendered(pair.first,r.index,r.serial);}
+ if(frame->epoch!=camera.epoch||camera.tick<frame->tick||camera.tick-frame->tick>250){nativeAnchorsReady=false;std::atomic_store(&observerIndex,emptyObserverIndex);return;}
+ refreshObserverIndex(frame);refreshNativeAnchors(frame,camera);if(previous==frame)return;previous=frame;
  auto out=predictor.update(*frame,*std::atomic_load(&parameters),*cfg,warningRequested(*cfg)?localPlayerHandle(*frame):0xffffffffu);
  if(timerEpoch!=out.epoch){timers.clear();layerDetectors.clear();timerEpoch=out.epoch;}
  std::map<std::uint32_t,SwingStopwatch> nextTimers;std::map<std::uint32_t,ObservedTimer> readings;
@@ -154,7 +191,7 @@ inline void onFrame(const dango::GameCameraFrame& camera)try{
  timers=std::move(nextTimers);
  std::atomic_store(&snapshot,std::make_shared<const PublishedResult>(std::move(out),std::move(readings)));
 }
-catch(...){faulted=true;std::atomic_store(&snapshot,emptyResult);}
+catch(...){nativeAnchorsReady=false;faulted=true;std::atomic_store(&snapshot,emptyResult);}
 inline std::string menu(std::uintptr_t page=320){auto cfg=std::atomic_load(&options);auto f=std::atomic_load(&snapshot);auto p=std::atomic_load(&parameters);auto v=std::atomic_load(&visualSettings);const auto& observed=f->timers;
  auto number=[](std::optional<float> n){return n?std::to_string(int(*n*10)/10.f):std::string(u8"未知");};
  auto displayLabel=!cfg->enabled?u8"显示内容（待开启总开关）":!cfg->draw?u8"显示内容（画面关）":(!v->showBar&&!v->showRange&&!v->showDirection&&!v->showTarget)?u8"显示内容（全部关闭）":u8"显示内容（画面开）";

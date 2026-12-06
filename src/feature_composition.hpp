@@ -19,6 +19,7 @@ inline void publishObservers(){
  // Tank is the only retained model observer. Game-frame demand selects the
  // callbacks; the hot draw path no longer walks the generic module list.
  const bool active=tankfeature::active()&&tank::hasObserverTargets();
+ render::setEngineObservation(active&&!tank::nativeAnchorsReady.load());
  render::modelObserver=active&&render::engineObserverBound.load()?&tank::observeModel:nullptr;
  render::studioObserver=active?&tank::observeStudio:nullptr;
 }

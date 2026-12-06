@@ -33,7 +33,7 @@ inline void** engineTable=nullptr;
 inline void** studioTable=nullptr;
 // FPB requires Studio only. Engine observation is an optional Tank capability.
 inline std::atomic<bool> bound{false},engineObserverBound{false};
-inline std::atomic<unsigned long> engineCalls{0},studioCalls{0};
+inline std::atomic<unsigned long> engineCalls{0},studioCalls{0},engineInstalls{0},engineRemoves{0},engineConflicts{0};
 inline std::atomic<const char*> status{"Waiting for game modules"};
 // Draw-only decoration: the original game bone cache is never modified.
 using StudioNext=void(*)(void*,Matrix3x4*,const Vec3&);
@@ -165,14 +165,26 @@ inline void connect() {
     studioOriginal=reinterpret_cast<StudioDraw>(st[25]);studioTable=st;
     if(!patch(st,25,reinterpret_cast<void*>(studioOriginal),reinterpret_cast<void*>(&studioHook)))return;
     bound=true;
-    // A failed optional Engine observer must not roll back working Studio/FPB.
-    if(et){
-        log("Chaining engine callback owner="+targetOwner(et[19]));
-        engineOriginal=reinterpret_cast<EngineDraw>(et[19]);engineTable=et;
-        engineObserverBound=patch(et,19,reinterpret_cast<void*>(engineOriginal),reinterpret_cast<void*>(&engineHook));
-    }
-    status=engineObserverBound.load()?"Studio + Engine observer ready":"Studio ready; Tank uses Studio observation";
+    // Keep the verified fallback entry, but do not intercept any engine
+    // draws until a live Tank target actually requires it.
+    if(et){engineOriginal=reinterpret_cast<EngineDraw>(et[19]);engineTable=et;}
+    status="Studio ready; Engine observer on demand";
     log(status.load());
+}
+// Game-thread demand transitions only. Never overwrite a newer third-party
+// hook or re-chain a pointer that might already reach our pinned callback.
+inline void setEngineObservation(bool needed){
+ if(!bound||!engineTable||!engineOriginal||!source_camera::readable(engineTable,20*4))return;
+ if(needed==engineObserverBound.load())return;
+ if(needed){
+  if(patch(engineTable,19,reinterpret_cast<void*>(engineOriginal),reinterpret_cast<void*>(&engineHook))){
+   engineObserverBound=true;++engineInstalls;source_camera::log("Engine observer installed: Tank fallback");
+  }else{++engineConflicts;}
+ }else{
+  if(patch(engineTable,19,reinterpret_cast<void*>(&engineHook),reinterpret_cast<void*>(engineOriginal))){
+   engineObserverBound=false;++engineRemoves;source_camera::log("Engine observer removed: no Tank fallback demand");
+  }else{++engineConflicts;}
+ }
 }
 inline void stop() {
     if(engineObserverBound.exchange(false) && engineTable && source_camera::readable(engineTable,20*4))

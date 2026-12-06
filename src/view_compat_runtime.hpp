@@ -5,6 +5,7 @@
 #include "view_compat.hpp"
 #include "fpb_test_view_policy.hpp"
 #include "fpb_native_view_policy.hpp"
+#include "native_context.hpp"
 #include "module_verification.hpp"
 #include "diagnostics.hpp"
 #include "dango/source_entities.hpp"
@@ -173,11 +174,24 @@ inline void publishNative(Mode resolved) noexcept {
  }
 }
 inline Mode detectNative(const dango::GameCameraFrame& camera,const std::optional<dango::Vec3>& origin,
-                         const std::optional<bool>& shoulder,int action,int input,int player,bool rawVeto=false) noexcept {
+                         const std::optional<bool>& shoulder,int action,int input,int player,bool rawVeto=false,int nativeMode=-1) noexcept {
  dango::CameraPose pose{};Observation geo{};
  // Native requires a valid camera and verified local identity (caller), not
  // a usable origin. Geometry/origin is required only for Hybrid fallback.
  const bool cameraValid=camera.active&&dango::cameraPose(camera,pose);
+ // Verified ordinary local mode bypasses geometric classification and the
+ // continuously warmed Hybrid path. Reset fallback evidence so loss of
+ // authority cannot reuse a stale first-person decision.
+ if(cameraValid&&action==0&&(nativeMode==1||nativeMode==2)){
+  ++nativecontext::playerFastFrames;
+  shoulderValue=shoulder?int(*shoulder):-1;testAction=action;
+  horizontalUnits=-1;eyeHeightUnits=-1;
+  testLatch.reset();testLatch.epoch=camera.epoch;testLatch.lastTick=camera.tick;
+  testLatch.lastShoulder=shoulderValue.load();testLatch.lastShoulderTick=camera.tick;
+  publishShoulderSwitch();testReason=TestReason::Unverified;
+  const auto resolved=nativeLatch.update(action,input,player,Mode::Unknown,geo,true,camera.tick,camera.epoch,rawVeto);
+  publishNative(resolved);return resolved;
+ }
  const bool geoValid=cameraValid&&origin.has_value();
  if(geoValid)geo=classify(pose,origin,std::nullopt);
  shoulderValue=shoulder?int(*shoulder):-1;testAction=action;

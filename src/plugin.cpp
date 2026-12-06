@@ -182,7 +182,7 @@ public:
   visual::render::actionDrawObserver=nullptr;visual::firstperson::actiondiag::flush(true);
  #endif
   visual::diagnostics::flushQueuedDebug();
-  note("Native context final: "+visual::nativecontext::report()+" classCache="+std::to_string(source_entities::classCacheHits.load())+"/"+std::to_string(source_entities::classCacheMisses.load()));
+  note("Native context final: "+visual::nativecontext::report()+" classCache="+std::to_string(source_entities::classCacheHits.load())+"/"+std::to_string(source_entities::classCacheMisses.load())+" targetRead="+std::to_string(source_entities::targetRead.load())+" targetSkipped="+std::to_string(source_entities::targetSkipped.load())+" engineInstall/remove/conflict="+std::to_string(visual::render::engineInstalls.load())+"/"+std::to_string(visual::render::engineRemoves.load())+"/"+std::to_string(visual::render::engineConflicts.load()));
   note("Visual shutdown complete");
  }
  ~Plugin()override{requestStop();}

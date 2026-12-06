@@ -5,6 +5,7 @@
 #include "source_entity_binding.hpp"
 #include "entity_inventory.hpp"
 #include "entity_identity_cache.hpp"
+#include "native_target_policy.hpp"
 #include "json.hpp"
 #include "class_catalog.hpp"
 #include <filesystem>
@@ -72,6 +73,21 @@ inline bool method(uint32_t object,unsigned slot,uint32_t& function){uint32_t vt
 inline std::optional<uint32_t> classAddress(uint32_t networkable){uint32_t fn;if(!method(networkable,profile::ClassSlot,fn))return {};return wire::addressGetter(reader,fn,networkable);}
 inline std::array<dango::inventory::ClassIdentity,profile::MaxNetworked> identityCache{};
 inline std::atomic<uint64_t> classCacheHits{0},classCacheMisses{0};
+inline std::atomic<uint64_t> targetSkipped{0},targetRead{0},targetClassified{0};
+inline std::map<uint32_t,bool> targetTypes;
+inline uint64_t targetGeneration=~uint64_t{0};
+inline bool targetCandidate(uint32_t cls){
+ if(targetGeneration!=classSchemaGeneration){targetTypes.clear();targetGeneration=classSchemaGeneration;}
+ const auto hit=targetTypes.find(cls);if(hit!=targetTypes.end())return hit->second;
+ wire::ClientClass desc{};
+ // An unreadable descriptor is not cached as a negative; use the legacy
+ // readRecord path so a transient failure does not exclude a target.
+ if(!source_camera::owns(reinterpret_cast<void*>(uintptr_t(cls)),source_camera::clientModule)||!wire::load(reader,cls,desc))return true;
+ const auto name=wire::text(reader,desc.name);
+ if(!wire::className(name))return true;
+ ++targetClassified;const bool wanted=visual::nativecontext::targetClass(name);
+ targetTypes.emplace(cls,wanted);return wanted;
+}
 inline std::optional<uint32_t> cachedClass(unsigned i,const wire::Entry& entry,uint32_t net,uint64_t now){
  if(i>=identityCache.size())return classAddress(net);
  auto& cached=identityCache[i];
@@ -149,8 +165,21 @@ inline void capture(const GameCameraFrame& camera){
  std::array<wire::Entry,profile::MaxNetworked> entries{};struct Cache {uint32_t networkable;uint16_t dormant,padding;};std::array<Cache,profile::MaxNetworked> cache{};
  uint32_t entryBase=uint32_t(int64_t(object)+profile::EntryBaseDelta);
  if(!reader.read(entryBase,entries.data(),sizeof(entries))||!reader.read(object+profile::CacheOffset,cache.data(),sizeof(cache))){faulted=true;frame.status="Entity list memory unavailable";publish(std::move(frame));return;}
- for(unsigned i=0;i<unsigned(std::min(highest+1,int(profile::MaxNetworked)));++i){auto entry=entries[i];auto net=cache[i].networkable;if(!entry.entity||!net){identityCache[i]={};continue;}auto record=readRecord(i,entry,net,frame);if(record)frame.records.push_back(std::move(*record));}
- frame.classCatalog=classCatalog.names;frame.bindingChecks=bindingChecks;frame.modelLookup=modelReady;frame.status="Network inventory: "+std::to_string(frame.records.size())+" objects; position source=network properties; not render poses";publish(std::move(frame));
+ const bool full=enabled.load(std::memory_order_acquire);
+ for(unsigned i=0;i<unsigned(std::min(highest+1,int(profile::MaxNetworked)));++i){
+  auto entry=entries[i];auto net=cache[i].networkable;
+  if(!entry.entity||!net){identityCache[i]={};continue;}
+  // Preserve full diagnostic inventory on explicit demand; ordinary Visual
+  // consumers need only player/Tank/projectile records. Bulk identity scan
+  // catches create/delete/serial changes without a native listener.
+  if(!full){
+   auto cls=cachedClass(i,entry,net,frame.tick);
+   if(cls&&!targetCandidate(*cls)){++targetSkipped;++frame.occupied;continue;}
+   ++targetRead;
+  }
+  auto record=readRecord(i,entry,net,frame);if(record)frame.records.push_back(std::move(*record));
+ }
+ frame.classCatalog=classCatalog.names;frame.bindingChecks=bindingChecks;frame.modelLookup=modelReady;frame.status=std::string(full?"Network inventory: ":"Target inventory: ")+std::to_string(frame.records.size())+" objects; position source=network properties; not render poses";publish(std::move(frame));
 }
 inline void captureLocal(const GameCameraFrame& camera,unsigned index){
  Frame f;f.epoch=camera.epoch;f.tick=camera.tick;
