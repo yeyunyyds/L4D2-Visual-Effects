@@ -12,22 +12,13 @@
 namespace visual::nativecontext {
 using dango::Vec3;using dango::CameraPose;using dango::GameCameraFrame;
 inline std::atomic<uint32_t> image{0};
-inline std::atomic<bool> viewProfile{false},modeProfile{false},tankProfile{false};
+inline std::atomic<bool> viewProfile{false},tankProfile{false};
 inline std::atomic<uint64_t> nativeSamples{0},comparisons{0},disagreements{0},secondarySkips{0},fallbacks{0},tankChecks{0},tankHits{0};
-inline std::atomic<int> playerMode{-1};
-inline std::atomic<uint64_t> playerModeHits{0},playerModeUnknown{0},playerFastFrames{0},anchorChecks{0},anchorNative{0},anchorMismatch{0};
+inline std::atomic<uint64_t> anchorChecks{0},anchorNative{0},anchorMismatch{0};
 inline std::atomic<bool> anchorProfile{false};
-inline std::atomic<const char*> playerModeReason{"not sampled"};
-// Count independently rather than allowing the last map-exit observation
-// to hide the actual failure distribution. All labels have fixed lifetime.
-inline constexpr const char* modeLabels[]={"profile","local slots","local identity/active slot","observer identity","observer","hltv override","input unknown","player unknown","both unknown","raw veto","other"};
-inline constexpr const char* inputLabels[]={"profile","global","vtable","rtti","slot-read","invalid","unavailable","redirected","modified-code","both-zero","query-not-called","split-tls","active-slot-zero","mode-guard","query-changed-before-call","native-equal-slots","native-active-slot","query-value","not-sampled","other"};
 inline constexpr const char* tankLabels[]={"profile","entry","layout","globals/frame","stamp","origin profile","origin forwarding","origin read","origin bounds","other"};
-inline std::array<std::atomic<uint64_t>,std::size(modeLabels)> modeReject{};
-inline std::array<std::atomic<uint64_t>,std::size(inputLabels)> inputReasons{};
 inline std::array<std::atomic<uint64_t>,std::size(tankLabels)> tankReject{};
-inline std::array<std::atomic<uint64_t>,9> cameraEvidence{};
-inline std::atomic<uint64_t> modeActionSkipped{0},tankTypePlayer{0},tankTypeDedicated{0},tankIndexRejected{0},anchorNoComparison{0};
+inline std::atomic<uint64_t> tankTypePlayer{0},tankTypeDedicated{0},tankIndexRejected{0},anchorNoComparison{0};
 template<size_t N> inline void countReason(const char* reason,const char* const(&labels)[N],std::array<std::atomic<uint64_t>,N>& counts){
  for(size_t i=0;i+1<N;++i)if(std::strcmp(reason,labels[i])==0){counts[i].fetch_add(1,std::memory_order_relaxed);return;}
  counts[N-1].fetch_add(1,std::memory_order_relaxed);
@@ -35,14 +26,8 @@ template<size_t N> inline void countReason(const char* reason,const char* const(
 template<size_t N> inline std::string reasonCounts(const char* const(&labels)[N],const std::array<std::atomic<uint64_t>,N>& counts){
  std::string out;for(size_t i=0;i<N;++i){const auto value=counts[i].load(std::memory_order_relaxed);if(value){if(!out.empty())out+=",";out+=labels[i];out+=":";out+=std::to_string(value);}}return out.empty()?"none":out;
 }
-inline void recordCameraEvidence(int action,int input,int player,const char* reason){
- if(action==1){++modeActionSkipped;return;}
- countReason(reason,inputLabels,inputReasons);
- if(input>=-1&&input<=1&&player>=-1&&player<=1)++cameraEvidence[unsigned((input+1)*3+player+1)];
-}
 inline std::string qualificationReport(){
- std::string evidence;for(int i=-1;i<=1;++i)for(int p=-1;p<=1;++p){auto v=cameraEvidence[unsigned((i+1)*3+p+1)].load();if(v){if(!evidence.empty())evidence+=",";evidence+=std::to_string(i)+"/"+std::to_string(p)+":"+std::to_string(v);}}
- return "modeReject={"+reasonCounts(modeLabels,modeReject)+"} inputReason={"+reasonCounts(inputLabels,inputReasons)+"} evidence(input/player)={"+evidence+"} actionSkipped="+std::to_string(modeActionSkipped.load())+" tankReject={"+reasonCounts(tankLabels,tankReject)+"} tankTypes(player/dedicated)="+std::to_string(tankTypePlayer.load())+"/"+std::to_string(tankTypeDedicated.load())+" indexRejected="+std::to_string(tankIndexRejected.load())+" anchorNoComparison="+std::to_string(anchorNoComparison.load());
+ return "tankReject={"+reasonCounts(tankLabels,tankReject)+"} tankTypes(player/dedicated)="+std::to_string(tankTypePlayer.load())+"/"+std::to_string(tankTypeDedicated.load())+" indexRejected="+std::to_string(tankIndexRejected.load())+" anchorNoComparison="+std::to_string(anchorNoComparison.load());
 }
 inline std::atomic<const char*> status{"unverified"};
 constexpr uint32_t ViewId=0x6df6cc,Access=0x7a5298,ViewOrigin=0x7a52a0,Globals=0x6c49a8;
@@ -51,10 +36,10 @@ template<size_t N> inline bool signature(uint32_t b,uint32_t rva,const uint8_t(&
 inline bool getter(uint32_t b,uint32_t rva,uint8_t op,uint32_t field){uint8_t code[6]={op,0,0,0,0,0xc3};const auto address=b+field;std::memcpy(code+1,&address,4);return signature(b,rva,code);}
 inline void prepare(){
  const auto m=source_camera::clientModule;
- if(!m||m!=GetModuleHandleW(L"client.dll")){image=0;viewProfile=false;modeProfile=false;tankProfile=false;anchorProfile=false;return;}
+ if(!m||m!=GetModuleHandleW(L"client.dll")){image=0;viewProfile=false;tankProfile=false;anchorProfile=false;return;}
  const auto b=uint32_t(reinterpret_cast<uintptr_t>(m));
  if(image.load()==b)return;
- image=0;viewProfile=false;modeProfile=false;tankProfile=false;anchorProfile=false;status="profile rejected";
+ image=0;viewProfile=false;tankProfile=false;anchorProfile=false;status="profile rejected";
  if(!visual::verifiedModuleFile(m,"4d01ed9fb856d57ce549b8587c386f361083ee581b001295fac0eff4c835d52d")){image=b;return;}
  uint8_t writeId[]={0x89,0x15,0,0,0,0};auto addr=b+ViewId;std::memcpy(writeId+2,&addr,4);
  uint8_t writeAccess[]={0xc6,0x05,0,0,0,0,1};addr=b+Access;std::memcpy(writeAccess+2,&addr,4);
@@ -62,14 +47,6 @@ inline void prepare(){
  getter(b,0x1c9d90,0xb8,ViewOrigin)&&getter(b,0x1c9da0,0xb8,ViewOrigin+12)&&
  getter(b,0x1c9db0,0xb8,ViewOrigin+24)&&getter(b,0x1c9dc0,0xb8,ViewOrigin+36)&&getter(b,0x1c9dd0,0xb8,ViewOrigin+48)&&
  signature(b,0x1cd03c,writeId)&&signature(b,0x1cd049,writeAccess);
- const uint8_t mode[]={0x55,0x8b,0xec,0x53,0x8b,0x5d,0x08,0x56,0x57,0x8b,0xf9,0x83,0xfb,0xff,0x75,0x19};
- const uint8_t observer[]={0x8b,0x86,0x50,0x14,0,0,0x5e,0xc3};
- const uint8_t localBranch[]={0x85,0xf6,0x74,0x31,0x8b,0x06,0x8b,0x90,0x28,0x04,0,0,0x8b,0xce,0xff,0xd2,0x85,0xc0,0x74,0x2d};
- uint8_t locals[]={0x8b,0x34,0x85,0,0,0,0};addr=b+0x726bd8;std::memcpy(locals+3,&addr,4);
- uint8_t explicitLocal[]={0x8b,0x34,0x9d,0,0,0,0};std::memcpy(explicitLocal+3,&addr,4);
- uint8_t inputCall[]={0x8b,0x0d,0,0,0,0,0x8b,0x01,0x8b,0x50,0x78,0x53,0xff,0xd2};addr=b+0x6e2f04;std::memcpy(inputCall+2,&addr,4);
- const uint8_t thirdCall[]={0x8b,0x07,0x8b,0x90,0xec,0x03,0,0,0x8b,0xcf,0xff,0xd2};
- modeProfile=signature(b,0x640a0,mode)&&signature(b,0x640c0,locals)&&signature(b,0x640c9,explicitLocal)&&signature(b,0x640d0,localBranch)&&signature(b,0x64121,inputCall)&&signature(b,0x64133,thirdCall)&&signature(b,0x63cfb,observer);
  const uint8_t originWrite[]={0xd9,0x9e,0x40,0x18,0,0};
  const uint8_t originReturn[]={0x5f,0x8d,0x86,0x40,0x18,0,0,0x5e,0x5b,0x8b,0xe5,0x5d,0xc3};
  const uint8_t rescueBranch[]={0x56,0x57,0x8b,0xf9,0x80,0xbf,0x43,0x01,0,0,0,0x8d,0x77,0xfc,0x74,0x2a};
@@ -87,7 +64,7 @@ inline void prepare(){
  const uint8_t fast[]={0x89,0x94,0x86,0x74,0x15,0,0};
  tankProfile=identityCode&&signature(b,0x25866a,normal)&&signature(b,0x2527a8,fast);
  image=b;status=viewProfile?"shadow comparison":"view profile rejected";
- source_camera::log(std::string("Native context profiles: view=")+(viewProfile?"verified":"rejected")+" player-mode="+(modeProfile?"verified":"rejected")+" tank-frame="+(tankProfile?"verified":"rejected")+" tank-anchor="+(anchorProfile?"verified":"rejected"));
+ source_camera::log(std::string("Native context profiles: view=")+(viewProfile?"verified":"rejected")+" tank-frame="+(tankProfile?"verified":"rejected")+" tank-anchor="+(anchorProfile?"verified":"rejected"));
 }
 inline bool finite(Vec3 v){return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z);}
 inline float dot(Vec3 a,Vec3 b){return a.x*b.x+a.y*b.y+a.z*b.z;}
@@ -118,31 +95,7 @@ inline DrawSample sample(uint32_t epoch,GameCameraFrame& frame,CameraPose& pose)
  }
  frame={};frame.active=1;frame.epoch=epoch;frame.tick=GetTickCount64();pose=v.pose;++nativeSamples;return {true,false,true};
 }
-// Local, living, non-observer subset of the verified GetPlayerRenderMode semantics.
-// No new game calls: existing checked Input/player results remain authoritative.
-inline std::string report(){return std::string(status.load())+" native="+std::to_string(nativeSamples.load())+" compared="+std::to_string(comparisons.load())+" mismatches="+std::to_string(disagreements.load())+" secondary="+std::to_string(secondarySkips.load())+" fallback="+std::to_string(fallbacks.load())+" playerMode="+std::to_string(playerMode.load())+" modeReason="+playerModeReason.load()+" modeHits="+std::to_string(playerModeHits.load())+"/"+std::to_string(playerModeUnknown.load())+" fastMode="+std::to_string(playerFastFrames.load())+" tank="+std::to_string(tankHits.load())+"/"+std::to_string(tankChecks.load())+" anchor="+std::to_string(anchorNative.load())+"/"+std::to_string(anchorChecks.load())+" anchorMismatch="+std::to_string(anchorMismatch.load())+" "+qualificationReport();}
-inline int observePlayerMode(uint32_t entity,int input,int player,bool rawVeto,int activeSlot=-1){
- const auto reject=[](const char* reason){playerMode=-1;playerModeReason=reason;++playerModeUnknown;countReason(reason,modeLabels,modeReject);return -1;};
- const auto b=image.load();if(!b||!modeProfile||!entity)return reject("profile");
- std::array<uint32_t,2> local{};int observer=-1;uint8_t special=0,hltv=0;uint32_t vt=0,observerFn=0;
- if(!readAt(b+0x726bd8,local))return reject("local slots");
- const bool localMatch=activeSlot>=0&&activeSlot<2?local[unsigned(activeSlot)]==entity:
-    ((local[0]==entity&&(!local[1]||local[1]==entity))||(local[1]==entity&&!local[0]));
- if(!localMatch)return reject("local identity/active slot");
- if(!readAt(entity,vt)||vt!=b+0x5b649c||!readAt(vt+0x428,observerFn)||observerFn!=b+0x63cd0||
-    !readAt(entity+0x1450,observer)||!readAt(entity+0x1688,special)||!readAt(b+0x735e39,hltv))return reject("observer identity");
- const auto result=localRenderMode(true,observer,special!=0&&hltv!=0,input,player,rawVeto);
- if(result<0){
-  if(observer!=0)return reject("observer");
-  if(special&&hltv)return reject("hltv override");
-  if(rawVeto)return reject("raw veto");
-  if(input<0&&player<0)return reject("both unknown");
-  if(input<0)return reject("input unknown");
-  if(player<0)return reject("player unknown");
-  return reject("other");
- }
- playerMode=result;playerModeReason="verified local render mode";++playerModeHits;return result;
-}
+inline std::string report(){return std::string(status.load())+" native="+std::to_string(nativeSamples.load())+" compared="+std::to_string(comparisons.load())+" mismatches="+std::to_string(disagreements.load())+" secondary="+std::to_string(secondarySkips.load())+" fallback="+std::to_string(fallbacks.load())+" tank="+std::to_string(tankHits.load())+"/"+std::to_string(tankChecks.load())+" anchor="+std::to_string(anchorNative.load())+"/"+std::to_string(anchorChecks.load())+" anchorMismatch="+std::to_string(anchorMismatch.load())+" "+qualificationReport();}
 // Validate both subobjects, RTTI locators, and the shared live function
 // slots. No guess based on a class name or a single matching method.
 inline TankLayout verifiedTankLayout(uint32_t entity){

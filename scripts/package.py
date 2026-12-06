@@ -18,7 +18,7 @@ parser.add_argument("--candidate", help="Package a test DLL and preserve existin
 candidate = parser.parse_args().candidate
 if candidate and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+-rc[0-9]+", candidate):
     parser.error("--candidate must have the form X.Y.Z-rcN")
-version = candidate or "1.1.3"
+version = candidate or "1.1.4"
 output = root / f"build/L4D2Visual-{version}.zip"
 
 files = {
@@ -50,7 +50,7 @@ readme += "\nSource commit: " + revision + "\n"
 if candidate:
     readme += f"\nCandidate version: {candidate}\n"
 else:
-    readme += "\nv1.1.3 official release. Replace only the DLL, keep hud.json; modes Off/Guess/Hybrid/Native. Use matching DangoMusic Broker V1 for shared transactions. Info is default; enable Debug for bounded support logs.\n"
+    readme += "\nv1.1.4 official release. Replace only the DLL, keep hud.json; modes Off/Guess/Hybrid/Native. Use matching DangoMusic Broker V1 for shared transactions. Info is default; enable Debug for bounded support logs.\n"
 readme += "\n---\n\n# 版权声明和许可证原文 / Legal notices and licenses\n"
 readme += (
     "\nThe full licenses and third-party attribution are preserved here "

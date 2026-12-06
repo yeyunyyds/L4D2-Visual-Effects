@@ -3,14 +3,6 @@
 #include <initializer_list>
 int main(){
  using namespace visual::nativecontext;
- assert(localRenderMode(true,0,false,0,0,false)==1);
- assert(localRenderMode(true,0,false,1,-1,false)==2);
- assert(localRenderMode(true,0,false,-1,1,false)==2);
- assert(localRenderMode(true,0,false,0,0,true)==-1);
- assert(localRenderMode(false,0,false,0,0,false)==-1);
- assert(localRenderMode(true,4,false,0,0,false)==-1);
- assert(localRenderMode(true,0,true,0,0,false)==-1);
- assert(localRenderMode(true,0,false,-1,0,false)==-1);
  for(auto name:{"CTerrorPlayer","SurvivorBot","NextBotCombatCharacter","CCSPlayer","CBasePlayer","Tank","CTankRock","TankRock","CBaseCSGrenadeProjectile"}){assert(targetClass(name));}
  assert(!targetClass("CInfected"));assert(!targetClass("CPropDynamic"));
  assert(tankLayout(0x5b649c,0x5b63e4,0x69fb98,0x69fc18)==TankLayout::TerrorPlayer);

@@ -2,11 +2,6 @@
 #include <cstdint>
 #include <string_view>
 namespace visual::nativecontext {
-inline int localRenderMode(bool local,int observer,bool hltvOverride,int input,int player,bool rawVeto) noexcept {
- if(!local||observer!=0||hltvOverride)return -1;
- if(input==1||player==1)return 2;
- return input==0&&player==0&&!rawVeto?1:-1;
-}
 // Exact paired MSVC vtables and Complete Object Locators for the disk profile.
 // A shared method address is not by itself proof of the object layout.
 enum class TankLayout { Unknown, TerrorPlayer, Tank };

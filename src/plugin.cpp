@@ -13,7 +13,7 @@
 #include "fpb_action_diagnostic.hpp"
 #endif
 #ifndef VISUAL_BUILD_VERSION
-#define VISUAL_BUILD_VERSION "1.1.3"
+#define VISUAL_BUILD_VERSION "1.1.4"
 #endif
 static_assert(sizeof(void*)==4,"L4N requires Windows x86");
 namespace {
