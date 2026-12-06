@@ -175,15 +175,23 @@ inline void connect() {
 // hook or re-chain a pointer that might already reach our pinned callback.
 inline void setEngineObservation(bool needed){
  if(!bound||!engineTable||!engineOriginal||!source_camera::readable(engineTable,20*4))return;
- if(needed==engineObserverBound.load())return;
+ const bool installed=engineObserverBound.load();
+ if(needed==installed)return;
+ // Don't repeatedly VirtualProtect a foreign slot every render frame.
+ // Retry at most once a second while ownership is contested.
+ static uint64_t retryAt=0;static bool lastNeeded=false;
+ const auto now=GetTickCount64();if(needed!=lastNeeded){lastNeeded=needed;retryAt=0;}
+ if(now<retryAt)return;
+ auto expected=needed?reinterpret_cast<void*>(engineOriginal):reinterpret_cast<void*>(&engineHook);
+ if(engineTable[19]!=expected){++engineConflicts;retryAt=now+1000;return;}
  if(needed){
   if(patch(engineTable,19,reinterpret_cast<void*>(engineOriginal),reinterpret_cast<void*>(&engineHook))){
    engineObserverBound=true;++engineInstalls;source_camera::log("Engine observer installed: Tank fallback");
-  }else{++engineConflicts;}
+  }else{++engineConflicts;retryAt=now+1000;}
  }else{
   if(patch(engineTable,19,reinterpret_cast<void*>(&engineHook),reinterpret_cast<void*>(engineOriginal))){
    engineObserverBound=false;++engineRemoves;source_camera::log("Engine observer removed: no Tank fallback demand");
-  }else{++engineConflicts;}
+  }else{++engineConflicts;retryAt=now+1000;}
  }
 }
 inline void stop() {

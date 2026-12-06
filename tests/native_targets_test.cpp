@@ -1,5 +1,6 @@
 #include "native_target_policy.hpp"
 #include <cassert>
+#include <initializer_list>
 int main(){
  using namespace visual::nativecontext;
  assert(localRenderMode(true,0,false,0,0,false)==1);

@@ -24,10 +24,10 @@ template<size_t N> inline bool signature(uint32_t b,uint32_t rva,const uint8_t(&
 inline bool getter(uint32_t b,uint32_t rva,uint8_t op,uint32_t field){uint8_t code[6]={op,0,0,0,0,0xc3};const auto address=b+field;std::memcpy(code+1,&address,4);return signature(b,rva,code);}
 inline void prepare(){
  const auto m=source_camera::clientModule;
- if(!m||m!=GetModuleHandleW(L"client.dll")){image=0;viewProfile=false;modeProfile=false;tankProfile=false;return;}
+ if(!m||m!=GetModuleHandleW(L"client.dll")){image=0;viewProfile=false;modeProfile=false;tankProfile=false;anchorProfile=false;return;}
  const auto b=uint32_t(reinterpret_cast<uintptr_t>(m));
  if(image.load()==b)return;
- image=0;viewProfile=false;modeProfile=false;tankProfile=false;status="profile rejected";
+ image=0;viewProfile=false;modeProfile=false;tankProfile=false;anchorProfile=false;status="profile rejected";
  if(!visual::verifiedModuleFile(m,"4d01ed9fb856d57ce549b8587c386f361083ee581b001295fac0eff4c835d52d")){image=b;return;}
  uint8_t writeId[]={0x89,0x15,0,0,0,0};auto addr=b+ViewId;std::memcpy(writeId+2,&addr,4);
  uint8_t writeAccess[]={0xc6,0x05,0,0,0,0,1};addr=b+Access;std::memcpy(writeAccess+2,&addr,4);
@@ -38,7 +38,11 @@ inline void prepare(){
  const uint8_t mode[]={0x55,0x8b,0xec,0x53,0x8b,0x5d,0x08,0x56,0x57,0x8b,0xf9,0x83,0xfb,0xff,0x75,0x19};
  const uint8_t observer[]={0x8b,0x86,0x50,0x14,0,0,0x5e,0xc3};
  const uint8_t localBranch[]={0x85,0xf6,0x74,0x31,0x8b,0x06,0x8b,0x90,0x28,0x04,0,0,0x8b,0xce,0xff,0xd2,0x85,0xc0,0x74,0x2d};
- modeProfile=signature(b,0x640a0,mode)&&signature(b,0x640d0,localBranch)&&signature(b,0x63cfb,observer);
+ uint8_t locals[]={0x8b,0x34,0x85,0,0,0,0};addr=b+0x726bd8;std::memcpy(locals+3,&addr,4);
+ uint8_t explicitLocal[]={0x8b,0x34,0x9d,0,0,0,0};std::memcpy(explicitLocal+3,&addr,4);
+ uint8_t inputCall[]={0x8b,0x0d,0,0,0,0,0x8b,0x01,0x8b,0x50,0x78,0x53,0xff,0xd2};addr=b+0x6e2f04;std::memcpy(inputCall+2,&addr,4);
+ const uint8_t thirdCall[]={0x8b,0x07,0x8b,0x90,0xec,0x03,0,0,0x8b,0xcf,0xff,0xd2};
+ modeProfile=signature(b,0x640a0,mode)&&signature(b,0x640c0,locals)&&signature(b,0x640c9,explicitLocal)&&signature(b,0x640d0,localBranch)&&signature(b,0x64121,inputCall)&&signature(b,0x64133,thirdCall)&&signature(b,0x63cfb,observer);
  const uint8_t originWrite[]={0xd9,0x9e,0x40,0x18,0,0};
  const uint8_t originReturn[]={0x5f,0x8d,0x86,0x40,0x18,0,0,0x5e,0x5b,0x8b,0xe5,0x5d,0xc3};
  anchorProfile=signature(b,0x63a32,originWrite)&&signature(b,0x63af5,originReturn);
@@ -46,7 +50,7 @@ inline void prepare(){
  const uint8_t fast[]={0x89,0x94,0x86,0x74,0x15,0,0};
  tankProfile=signature(b,0x25866a,normal)&&signature(b,0x2527a8,fast);
  image=b;status=viewProfile?"shadow comparison":"view profile rejected";
- source_camera::log(std::string("Native context profiles: view=")+(viewProfile?"verified":"rejected")+" player-mode="+(modeProfile?"verified":"rejected")+" tank-frame="+(tankProfile?"verified":"rejected"));
+ source_camera::log(std::string("Native context profiles: view=")+(viewProfile?"verified":"rejected")+" player-mode="+(modeProfile?"verified":"rejected")+" tank-frame="+(tankProfile?"verified":"rejected")+" tank-anchor="+(anchorProfile?"verified":"rejected"));
 }
 inline bool finite(Vec3 v){return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z);}
 inline float dot(Vec3 a,Vec3 b){return a.x*b.x+a.y*b.y+a.z*b.z;}

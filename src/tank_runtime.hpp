@@ -132,7 +132,7 @@ inline void observeStudio(std::uint32_t,std::uint32_t renderable,const Vec3& ori
 // observations; invisible Tanks need no fresh anchor. On any mismatch or
 // missing validated origin, keep/reinstall Engine fallback.
 inline void refreshNativeAnchors(const std::shared_ptr<const Frame>& frame,const dango::GameCameraFrame& camera){
- if(anchorEpoch!=camera.epoch){anchorEpoch=camera.epoch;anchorQualifications.clear();}
+ if(anchorEpoch!=camera.epoch){anchorEpoch=camera.epoch;anchorQualifications.clear();std::lock_guard<std::mutex> lock(animationMutex);mainDrawAnchors.clear();}
  const auto indexed=std::atomic_load(&observerIndex);const auto token=source_camera::renderBegins.load();
  bool allReady=!indexed->byIndex.empty()&&indexed->byBase.size()==indexed->byIndex.size();
  std::map<uint32_t,nativecontext::AnchorQualification> next;
