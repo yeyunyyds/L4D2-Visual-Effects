@@ -1,6 +1,6 @@
 # RC3 native context experimental candidate
 
-Baseline: core-native-slim RC2 c8af87b. Target client SHA-256 4d01ed9fb856d57ce549b8587c386f361083ee581b001295fac0eff4c835d52d. Historical semantic research consulted a potentially unauthorized L4D2 engine source mirror. No proprietary game DLLs included.
+Baseline: core-native-slim RC2 c8af87b. Target client SHA-256 4d01ed9fb856d57ce549b8587c386f361083ee581b001295fac0eff4c835d52d. Historical semantic research consulted a potentially unauthorized L4D2 source mirror; the direct reference is withheld to avoid further distribution. No proprietary game DLLs included.
 
 - SetupCurrentView RVA 1ccf70; CurrentViewID global 6df6cc, access flag 7a5298, eye/angles/forward/right/up starting 7a52a0, getter and writer fingerprints verified on disk. Runtime confirms relocated code. Read only within original View_Render scope; qualify against matrix pose on 24 distinct frames, periodically compare, revoke until epoch changes on mismatch. Existing geometry filters and matrix fallback retained.
 - GetPlayerRenderMode RVA 640a0: first=1, third=2. Observe local non-observer subset using existing validated input/player results; no new native virtual calls.
