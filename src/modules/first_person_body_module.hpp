@@ -17,6 +17,16 @@ namespace visual::firstpersonfeature {
 using namespace visual::ui;
 inline std::string value(float number){char buffer[32]{};std::snprintf(buffer,sizeof(buffer),"%.1f",double(number));return buffer;}
 inline void note(const std::string& line){diagnostics::write(line);}
+inline std::string identityReasons(unsigned mask){
+ using namespace firstperson::identitypolicy;
+ std::string out;
+ auto add=[&](unsigned bit,const char* name){if(mask&bit){if(!out.empty())out+=",";out+=name;}};
+ add(NoRecord,"no-record");add(WrongClass,"wrong-class");add(TeamMissing,"team-missing");
+ add(WrongTeam,"wrong-team");add(HealthMissing,"health-missing");add(Dead,"dead");
+ add(LifeMissing,"life-missing");add(NotAlive,"not-alive");add(Dormant,"dormant");
+ return out.empty()?"none":out;
+}
+inline std::string identityValue(int v){return v==firstperson::missingField?"missing":std::to_string(v);}
 inline std::optional<std::string> page(std::uintptr_t id){
  if(id!=860&&id!=863&&id!=864&&id!=865)return std::nullopt;
 if(id==860){auto s=std::atomic_load(&visual::firstperson::options);return "\"第一人称身体 · 设置\" {"+
@@ -57,7 +67,7 @@ if(id==860){auto s=std::atomic_load(&visual::firstperson::options);return "\"第
  if(id==864){auto s=std::atomic_load(&visual::firstperson::options);
   return "\"第一人称身体 · 运行诊断\" {"+
   row(visual::firstperson::status.load())+
-  row(std::string("Identity: ")+firstperson::identityStage.load()+" mask="+std::to_string(firstperson::identityMask.load())+" model="+std::to_string(firstperson::observedModelIndex.load()))+
+  row(std::string("Identity: ")+firstperson::identityStage.load()+" reasons="+identityReasons(firstperson::identityMask.load())+" model="+identityValue(firstperson::observedModelIndex.load()))+
   row(std::string("View: ")+visual::viewcompat::status.load()+
       " shoulder="+std::to_string(visual::viewcompat::shoulderValue.load())+
       " xy="+std::to_string(visual::viewcompat::horizontalUnits.load())+
@@ -183,11 +193,12 @@ inline modules::Module create(){
    " identity="+std::to_string(firstperson::validatedLocal.load())+
    " identityStage="+firstperson::identityStage.load()+
    " actorMask="+std::to_string(firstperson::identityMask.load())+
-   " localModelIndex="+std::to_string(firstperson::observedModelIndex.load())+
-   " localTeam="+std::to_string(firstperson::observedTeam.load())+
-   " localHealth="+std::to_string(firstperson::observedHealth.load())+
-   " localLife="+std::to_string(firstperson::observedLife.load())+
-   " localDormant="+std::to_string(firstperson::observedDormant.load())+
+   " actorReasons="+identityReasons(firstperson::identityMask.load())+
+   " localModelIndex="+identityValue(firstperson::observedModelIndex.load())+
+   " localTeam="+identityValue(firstperson::observedTeam.load())+
+   " localHealth="+identityValue(firstperson::observedHealth.load())+
+   " localLife="+identityValue(firstperson::observedLife.load())+
+   " localDormant="+identityValue(firstperson::observedDormant.load())+
    " identityRefreshes="+std::to_string(firstperson::identityRefreshes.load())+
    " recognized="+std::to_string(bool(firstperson::effects::activeModel()))+
    " matches="+std::to_string(firstperson::effects::matched.load())+
