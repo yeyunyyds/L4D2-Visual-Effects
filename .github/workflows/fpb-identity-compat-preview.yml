@@ -1,0 +1,32 @@
+name: FPB identity compatibility preview
+on:
+  push:
+    branches: [experiment/fpb-identity-model-compat]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Identity policy tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror tests/fpb_identity_policy_test.cpp -o /tmp/fpb-identity-policy
+          /tmp/fpb-identity-policy
+      - name: Install x86 compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-mingw-w64-i686-posix
+      - name: Compile candidate
+        env:
+          CXX_X86: i686-w64-mingw32-g++-posix
+          VISUAL_BUILD_VERSION: 1.1.5-rc1
+        run: bash scripts/build-mingw.sh
+      - name: Package candidate
+        run: python3 scripts/package.py --candidate 1.1.5-rc1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: L4D2Visual-FPB-Identity-Compat-1.1.5-rc1
+          path: build/L4D2Visual-1.1.5-rc1.zip
+          if-no-files-found: error

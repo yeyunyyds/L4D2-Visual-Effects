@@ -49,6 +49,35 @@ inline void observeModel(const visual::StudioPose& studio,const std::string& nam
  }
  modelSeenAt=GetTickCount64();
 }
+// Read-only observation of an already occurring native draw. Never changes
+// its matrices, visibility or continuation; evidence expires and is tied to
+// the exact candidate object, map, entity and serial.
+inline void observeExtended(const void* info,visual::Matrix3x4* bones,int flags) noexcept {
+ auto c=std::atomic_load(&extendedCandidate);
+ if(!c||!info||!bones||studiopass::preserveOriginal(flags))return;
+ const auto now=std::uint64_t(GetTickCount64());
+ if(!identitypolicy::recent(now,candidateTick.load(),250))return;
+ std::uint32_t renderable=0,header=0;
+ if(!drawcontext::read(info,24,renderable)||renderable!=c->base+4)return;
+ auto proof=std::atomic_load(&extendedProof);
+ if(proof&&proof->candidate==c&&identitypolicy::recent(now,proof->tick,250))return;
+ auto camera=std::atomic_load(&source_camera::snapshot);
+ if(!camera->active||camera->epoch!=c->epoch||!source_entities::list)return;
+ const auto index=c->handle&4095u;
+ if(index>=source_entities::profile::MaxNetworked)return;
+ auto list=std::uint32_t(std::uintptr_t(source_entities::list));
+ auto entries=std::uint32_t(std::int64_t(list)+source_entities::profile::EntryBaseDelta);
+ source_entities::wire::Entry entry{};
+ if(!source_entities::wire::load(source_entities::reader,entries+index*sizeof(entry),entry)||
+    entry.entity!=c->base||entry.serial!=(c->handle>>12)||!drawcontext::read(info,0,header))return;
+ try {
+  static thread_local visual::StudioCache cache;
+  const char* failure=nullptr;
+  const auto* pose=cache.find(source_entities::reader,header,c->epoch,&failure);
+  if(!pose||pose->name.empty()||std::atomic_load(&extendedCandidate)!=c)return;
+  std::atomic_store(&extendedProof,std::make_shared<const ExtendedProof>(ExtendedProof{c,now}));
+ }catch(...){}
+}
 struct Context {
  std::shared_ptr<const Settings> options;
  std::shared_ptr<const dango::GameCameraFrame> camera;

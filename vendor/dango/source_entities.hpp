@@ -21,6 +21,8 @@ inline uint64_t nextCombat=0;
 inline unsigned localRequestedIndex=0; // game thread only
 inline unsigned lastLocalIndex=0;
 inline uint64_t nextLocal=0;
+inline bool localRefreshRequested=false; // game callback only
+inline void requestLocalRefresh() noexcept {localRefreshRequested=true;nextLocal=0;}
 inline std::shared_ptr<const Frame> localSnapshot=std::make_shared<const Frame>();
 
 inline std::shared_ptr<const dango::inventory::FollowRequest> followRequest=std::make_shared<dango::inventory::FollowRequest>();
@@ -120,9 +122,10 @@ inline void catalogClasses(uint32_t address){
  classCatalog.observe(reader,address,[](uint32_t p){return source_camera::owns(reinterpret_cast<void*>(uintptr_t(p)),source_camera::clientModule);});
 
 }
-inline std::optional<Record> readRecord(unsigned i,const wire::Entry& entry,uint32_t net,Frame& frame){
+inline std::optional<Record> readRecord(unsigned i,const wire::Entry& entry,uint32_t net,Frame& frame,bool refreshLocalSchema=false){
+ if(refreshLocalSchema&&i<identityCache.size())identityCache[i]={};
  ++frame.occupied;auto h=wire::handle(i,entry.serial);if(!h)return {};Record r;r.index=i;r.serial=entry.serial;r.handle=*h;
- auto cls=cachedClass(i,entry,net,frame.tick);if(!cls){++frame.unknownClass;uint32_t getter=0;if(method(net,profile::ClassSlot,getter))getterHint(frame,"class",getter);return {};}auto it=classes.find(*cls);if(it==classes.end())it=classes.emplace(*cls,readClass(*cls)).first;const auto& info=it->second;if(info.name.empty()){++frame.unknownClass;return {};}r.className=info.name;r.classId=info.id;catalogClasses(*cls);
+ auto cls=cachedClass(i,entry,net,frame.tick);if(!cls){++frame.unknownClass;uint32_t getter=0;if(method(net,profile::ClassSlot,getter))getterHint(frame,"class",getter);return {};}auto it=classes.find(*cls);if(it==classes.end())it=classes.emplace(*cls,readClass(*cls)).first;if(refreshLocalSchema){auto fresh=readClass(*cls);if(fresh.schema&&!fresh.name.empty()){bool changed=!it->second.schema||fresh.name!=it->second.name||fresh.id!=it->second.id;for(const auto* key:{"m_iTeamNum","m_iHealth","m_lifeState","m_nModelIndex"}){auto a=it->second.fields.find(key),b=fresh.fields.find(key);if((a==it->second.fields.end())!=(b==fresh.fields.end())||(a!=it->second.fields.end()&&b!=fresh.fields.end()&&(a->second.offset!=b->second.offset||a->second.type!=b->second.type)))changed=true;}if(changed){it->second=std::move(fresh);++classSchemaGeneration;}}}const auto& info=it->second;if(info.name.empty()){++frame.unknownClass;return {};}r.className=info.name;r.classId=info.id;catalogClasses(*cls);
 
 
  uint32_t fn;if(method(net,profile::DormantSlot,fn))r.dormant=wire::byteGetter(reader,fn,net);
@@ -181,12 +184,12 @@ inline void capture(const GameCameraFrame& camera){
  }
  frame.classCatalog=classCatalog.names;frame.bindingChecks=bindingChecks;frame.modelLookup=modelReady;frame.status=std::string(full?"Network inventory: ":"Target inventory: ")+std::to_string(frame.records.size())+" objects; position source=network properties; not render poses";publish(std::move(frame));
 }
-inline void captureLocal(const GameCameraFrame& camera,unsigned index){
+inline void captureLocal(const GameCameraFrame& camera,unsigned index,bool refreshSchema=false){
  Frame f;f.epoch=camera.epoch;f.tick=camera.tick;
  if(index&&index<profile::MaxNetworked&&prepare(camera,f)){
   auto object=uint32_t(reinterpret_cast<uintptr_t>(list));auto entries=uint32_t(int64_t(object)+profile::EntryBaseDelta);
   wire::Entry e{};uint32_t net=0;
-  if(wire::load(reader,entries+index*sizeof(e),e)&&e.entity&&wire::load(reader,object+profile::CacheOffset+index*8,net)&&net){auto r=readRecord(index,e,net,f);if(r)f.records.push_back(std::move(*r));}
+  if(wire::load(reader,entries+index*sizeof(e),e)&&e.entity&&wire::load(reader,object+profile::CacheOffset+index*8,net)&&net){auto r=readRecord(index,e,net,f,refreshSchema);if(r)f.records.push_back(std::move(*r));}
  }
  std::atomic_store(&localSnapshot,std::make_shared<const Frame>(std::move(f)));
 }
@@ -220,8 +223,8 @@ inline void onFrame(const GameCameraFrame& camera)noexcept{
  if(resetRequested.exchange(false)||!wasEnabled||epoch!=camera.epoch){classes.clear();++classSchemaGeneration;models.clear();classCatalog.clear();bound=faulted=modelReady=false;bindingChecks.clear();nextCapture=nextFollow=nextCombat=nextLocal=0;lastLocalIndex=0;epoch=camera.epoch;wasEnabled=true;}
  if(request->enabled&&camera.tick>=nextFollow){nextFollow=camera.tick+33;captureFollow(camera,*request);}
  if((enabled.load()||browseRequested.load())&&camera.tick>=nextCapture){nextCapture=camera.tick+200;capture(camera);}
- if(localRequestedIndex&&(localRequestedIndex!=lastLocalIndex||camera.tick>=nextLocal)){lastLocalIndex=localRequestedIndex;nextLocal=camera.tick+200;auto full=std::atomic_load(&snapshot);if(full->epoch==camera.epoch&&full->tick==camera.tick)std::atomic_store(&localSnapshot,full);else captureLocal(camera,localRequestedIndex);}
- else if(!localRequestedIndex&&lastLocalIndex){lastLocalIndex=0;nextLocal=0;std::atomic_store(&localSnapshot,std::make_shared<const Frame>());}
+ if(localRequestedIndex&&(localRefreshRequested||localRequestedIndex!=lastLocalIndex||camera.tick>=nextLocal)){const bool refresh=localRefreshRequested;localRefreshRequested=false;lastLocalIndex=localRequestedIndex;nextLocal=camera.tick+200;auto full=std::atomic_load(&snapshot);if(!refresh&&full->epoch==camera.epoch&&full->tick==camera.tick)std::atomic_store(&localSnapshot,full);else captureLocal(camera,localRequestedIndex,refresh);}
+ else if(!localRequestedIndex&&lastLocalIndex){localRefreshRequested=false;lastLocalIndex=0;nextLocal=0;std::atomic_store(&localSnapshot,std::make_shared<const Frame>());}
  if(combatRequested&&camera.tick>=nextCombat){nextCombat=camera.tick+50;captureCombat(camera);}
  }catch(...){faulted=true;log("Capture stopped after an exception; toggle diagnostics to retry");}
 }

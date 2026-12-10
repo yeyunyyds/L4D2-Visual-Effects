@@ -12,7 +12,7 @@ inline void prepareRender(){
 }
 inline void publishBodyDecorator(){
  // The frame plan owns cosmetic permissions. Native/world-only views bypass all FPB Studio work.
- render::studioDecorator=firstperson::effectiveEnabled()&&firstperson::frameDrawPath.load()!=firstperson::presentation::Path::Native?
+ render::studioDecorator=firstperson::effectiveEnabled()&&(firstperson::frameDrawPath.load()!=firstperson::presentation::Path::Native||firstperson::wantsExtendedObservation())?
   &firstpersonfeature::drawStudio:nullptr;
  }
 inline void publishObservers(){

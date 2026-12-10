@@ -57,6 +57,7 @@ if(id==860){auto s=std::atomic_load(&visual::firstperson::options);return "\"第
  if(id==864){auto s=std::atomic_load(&visual::firstperson::options);
   return "\"第一人称身体 · 运行诊断\" {"+
   row(visual::firstperson::status.load())+
+  row(std::string("Identity: ")+firstperson::identityStage.load()+" mask="+std::to_string(firstperson::identityMask.load())+" model="+std::to_string(firstperson::observedModelIndex.load()))+
   row(std::string("View: ")+visual::viewcompat::status.load()+
       " shoulder="+std::to_string(visual::viewcompat::shoulderValue.load())+
       " xy="+std::to_string(visual::viewcompat::horizontalUnits.load())+
@@ -127,6 +128,7 @@ inline bool action(std::uintptr_t id){
 inline void drawStudio(const void* info,Matrix3x4* bones,const dango::Vec3& origin,
                   int studioFlags,void* context,modules::StudioNext next){
   // No model metadata, pointer reads or pose processing while FPB is off.
+  if(firstperson::effectiveEnabled()&&firstperson::wantsExtendedObservation())firstperson::effects::observeExtended(info,bones,studioFlags);
   if(!firstperson::effectiveEnabled()||
      firstperson::frameDrawPath.load(std::memory_order_acquire)==firstperson::presentation::Path::Native){
    next(context,bones,origin);return;
@@ -179,6 +181,14 @@ inline modules::Module create(){
    " gate="+std::to_string(firstperson::native::active.load())+
    " gateFailures="+std::to_string(firstperson::native::failures.load())+
    " identity="+std::to_string(firstperson::validatedLocal.load())+
+   " identityStage="+firstperson::identityStage.load()+
+   " actorMask="+std::to_string(firstperson::identityMask.load())+
+   " localModelIndex="+std::to_string(firstperson::observedModelIndex.load())+
+   " localTeam="+std::to_string(firstperson::observedTeam.load())+
+   " localHealth="+std::to_string(firstperson::observedHealth.load())+
+   " localLife="+std::to_string(firstperson::observedLife.load())+
+   " localDormant="+std::to_string(firstperson::observedDormant.load())+
+   " identityRefreshes="+std::to_string(firstperson::identityRefreshes.load())+
    " recognized="+std::to_string(bool(firstperson::effects::activeModel()))+
    " matches="+std::to_string(firstperson::effects::matched.load())+
    " shifted="+std::to_string(firstperson::effects::shifted.load())+

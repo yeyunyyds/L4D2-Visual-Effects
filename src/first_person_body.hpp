@@ -14,12 +14,46 @@
 #include "fpb_native_camera.hpp"
 #include "local_player.hpp"
 #include "survivors.hpp"
+#include "fpb_identity_policy.hpp"
 namespace visual::firstperson {
 inline std::shared_ptr<const Settings> options=std::make_shared<const Settings>();
 inline std::atomic<const char*> status{u8"关闭：原生可见性保持不变"};
 inline std::atomic<std::uint32_t> currentHandle{0xffffffffu},currentEpoch{0},localBase{0};
 inline std::atomic<std::uint64_t> localTick{0};
 inline std::atomic<bool> worldBodyActive{false},validatedLocal{false};
+inline std::atomic<const char*> identityStage{"idle"};
+inline std::atomic<unsigned> identityMask{0},identityRefreshes{0};
+inline constexpr int missingField=-2147483647-1;
+inline std::atomic<int> observedModelIndex{missingField},observedTeam{missingField},observedHealth{missingField},observedLife{missingField},observedDormant{missingField};
+inline std::atomic<std::uint64_t> candidateTick{0};
+struct ExtendedCandidate {std::uint32_t epoch,handle,base;int modelIndex;};
+struct ExtendedProof {std::shared_ptr<const ExtendedCandidate> candidate;std::uint64_t tick;};
+inline std::shared_ptr<const ExtendedCandidate> extendedCandidate;
+inline std::shared_ptr<const ExtendedProof> extendedProof;
+inline void forgetExtended() noexcept {
+ candidateTick=0;
+ if(std::atomic_load(&extendedCandidate))std::atomic_store(&extendedCandidate,std::shared_ptr<const ExtendedCandidate>{});
+ if(std::atomic_load(&extendedProof))std::atomic_store(&extendedProof,std::shared_ptr<const ExtendedProof>{});
+}
+inline bool wantsExtendedObservation() noexcept {return bool(std::atomic_load(&extendedCandidate));}
+inline bool extendedReady(std::uint32_t epoch,std::uint32_t handle,std::uint32_t base,int index) noexcept {
+ try {
+  auto c=std::atomic_load(&extendedCandidate);
+  if(!c||c->epoch!=epoch||c->handle!=handle||c->base!=base||c->modelIndex!=index){
+   forgetExtended();c=std::make_shared<const ExtendedCandidate>(ExtendedCandidate{epoch,handle,base,index});
+   std::atomic_store(&extendedCandidate,c);
+  }
+  const auto now=std::uint64_t(GetTickCount64());candidateTick=now;
+  auto proof=std::atomic_load(&extendedProof);
+  return proof&&proof->candidate==c&&identitypolicy::recent(now,proof->tick,2000);
+ }catch(...){forgetExtended();return false;}
+}
+inline void retryIdentity(std::uint64_t tick,std::uint32_t epoch) noexcept {
+ static std::uint64_t last=0;static std::uint32_t previousEpoch=0;
+ if(previousEpoch!=epoch){last=0;previousEpoch=epoch;}
+ if(last&&tick>=last&&tick-last<1000)return;
+ last=tick;source_entities::requestLocalRefresh();++identityRefreshes;
+}
 inline freecamerabody::Transition cameraTransition;
 // Only the game-thread class lookup publishes offsets. Draw-time code uses
 // the identity/serial-validated entity and safe reader, never the class map.
@@ -30,7 +64,8 @@ inline std::atomic<bool> recoverySuspended{false};
 inline bool effectiveEnabled() noexcept {return !recoverySuspended.load(std::memory_order_acquire)&&std::atomic_load(&options)->enabled;}
 inline std::atomic<CompatibilityMode> frameCompatibility{CompatibilityMode::Off};
 inline std::atomic<presentation::Path> frameDrawPath{presentation::Path::Native};
-inline void clear() noexcept{
+inline void clear(bool keepExtended=false) noexcept{
+ if(!keepExtended)forgetExtended();
  frameDrawPath=presentation::Path::Native;
  if(validatedLocal.exchange(false)){viewcompat::reset();++cosmeticGeneration;}
  nativecamera::resetDecision();worldBodyActive=false;currentHandle=0xffffffffu;currentEpoch=0;localBase=0;localTick=0;flagsOffset=-1;originOffset=-1;velocityOffset=-1;probeShoulder=-1;actionOffset=-1;
@@ -116,31 +151,50 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
  // camera's distance is not a valid hint after returning to normal view.
  if(cameraTransition.update(freeCameraRequested)){viewcompat::reset();nativecamera::resetDecision();++cosmeticGeneration;}
  struct RestoreOnFailure {bool succeeded=false;~RestoreOnFailure(){if(!succeeded){frameDrawPath=presentation::Path::Native;native::disable();}}} gate;
+ identityStage="checking";
  if(!effectiveEnabled()&&!forceWorldBody){
+  identityStage="disabled";
   clear();status=recoverySuspended.load()?u8"本图自动暂停：下次进图恢复":u8"关闭：原生可见性保持不变";return;
  }
  if(!freeCameraRequested&&!studioAvailable){
+  identityStage="studio-unavailable";
   clear();status=u8"等待 Studio 绘制接口，身体效果暂不可用";return;
  }
  if(!camera.active||!source_camera::hooked){
+  identityStage="camera-unavailable";
   clear();status=u8"等待有效游戏相机";return;
  }
  auto frame=std::atomic_load(&source_entities::localSnapshot);
  if(!source_entities::bound||source_entities::faulted||frame->epoch!=camera.epoch||
     camera.tick<frame->tick||camera.tick-frame->tick>250){
+  identityStage="snapshot-unavailable";
+  if(source_entities::bound&&!source_entities::faulted)retryIdentity(camera.tick,camera.epoch);
   clear();status=u8"实体快照未验证或过期";return;
  }
  auto handle=visual::localplayer::handleAtIndex(*frame,int(source_entities::localRequestedIndex));
  if(handle==0xffffffffu){
+  identityStage="local-handle-unavailable";identityMask=identitypolicy::NoRecord;
+  observedModelIndex=observedTeam=observedHealth=observedLife=observedDormant=missingField;
+  if(source_entities::localRequestedIndex)retryIdentity(camera.tick,camera.epoch);
   clear();status=u8"本机身份/引擎 ABI 未通过";return;
  }
  const source_entities::Record* actor=nullptr;
  for(const auto& r:frame->records)if(r.handle==handle){actor=&r;break;}
- if(!actor||actor->className!="CTerrorPlayer"||!actor->team||*actor->team!=2||
-    !actor->health||*actor->health<=0||!actor->lifeState||*actor->lifeState!=0||
-    !actor->modelIndex||*actor->modelIndex<=0||
-    (actor->dormant&&*actor->dormant)){
-  clear();status=u8"非正常存活本机求生者：不修改原生绘制";return;
+ const auto team=actor?actor->team:std::optional<int>{};
+ const auto health=actor?actor->health:std::optional<int>{};
+ const auto life=actor?actor->lifeState:std::optional<std::uint8_t>{};
+ const auto dormant=actor?actor->dormant:std::optional<bool>{};
+ const auto model=actor?actor->modelIndex:std::optional<int>{};
+ observedTeam=team.value_or(missingField);observedHealth=health.value_or(missingField);
+ observedLife=life?int(*life):missingField;observedDormant=dormant?int(*dormant):missingField;
+ observedModelIndex=model.value_or(missingField);
+ const auto mask=identitypolicy::actor(actor!=nullptr,actor&&actor->className=="CTerrorPlayer",team,health,life,dormant);
+ const auto kind=identitypolicy::model(model);
+ identityMask=mask;
+ if(mask||kind==identitypolicy::Model::Missing||kind==identitypolicy::Model::Invalid){
+  identityStage=mask?"actor-rejected":kind==identitypolicy::Model::Missing?"model-field-missing":"model-index-invalid";
+  if(identitypolicy::incomplete(mask,kind))retryIdentity(camera.tick,camera.epoch);
+  clear();status=u8"本机身份或模型数据未通过：请查看运行诊断";return;
  }
  auto index=handle&4095u;
  auto object=std::uint32_t(std::uintptr_t(source_entities::list));
@@ -148,8 +202,15 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
  source_entities::wire::Entry entry{};
  if(!source_entities::wire::load(source_entities::reader,entries+index*sizeof(entry),entry)||
     !entry.entity||entry.serial!=(handle>>12)){
-  clear();status=u8"实体 handle/serial 未通过";return;
+  identityStage="serial-rejected";clear();status=u8"实体 handle/serial 未通过";return;
  }
+ if(kind==identitypolicy::Model::ExtendedCandidate){
+  if(!extendedReady(camera.epoch,handle,entry.entity,*model)){
+   identityStage="extended-awaiting-native-model";
+   clear(true);status=u8"扩展模型索引：等待原生绘制证据";return;
+  }
+ }else forgetExtended();
+ identityStage=kind==identitypolicy::Model::ExtendedCandidate?"extended-verified":"ordinary-verified";
  // FreeCamera moves only the camera. The verified local player remains a
  // real networked CTerrorPlayer at its original position. Do not classify
  // detached camera distance as third-person view.
