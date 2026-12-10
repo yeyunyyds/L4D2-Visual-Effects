@@ -25,31 +25,6 @@ inline std::atomic<const char*> identityStage{"idle"};
 inline std::atomic<unsigned> identityMask{0},identityRefreshes{0};
 inline constexpr int missingField=-2147483647-1;
 inline std::atomic<int> observedModelIndex{missingField},observedTeam{missingField},observedHealth{missingField},observedLife{missingField},observedDormant{missingField};
-inline std::atomic<std::uint64_t> candidateTick{0};
-inline std::atomic<bool> extendedObservation{false};
-struct ExtendedCandidate {std::uint32_t epoch,handle,base;int modelIndex;};
-struct ExtendedProof {std::shared_ptr<const ExtendedCandidate> candidate;std::uint64_t tick;};
-inline std::shared_ptr<const ExtendedCandidate> extendedCandidate;
-inline std::shared_ptr<const ExtendedProof> extendedProof;
-inline void forgetExtended() noexcept {
- if(!extendedObservation.exchange(false,std::memory_order_acq_rel))return;
- candidateTick=0;
- std::atomic_store(&extendedCandidate,std::shared_ptr<const ExtendedCandidate>{});
- std::atomic_store(&extendedProof,std::shared_ptr<const ExtendedProof>{});
-}
-inline bool wantsExtendedObservation() noexcept {return extendedObservation.load(std::memory_order_acquire);}
-inline bool extendedReady(std::uint32_t epoch,std::uint32_t handle,std::uint32_t base,int index) noexcept {
- try {
-  auto c=std::atomic_load(&extendedCandidate);
-  if(!c||c->epoch!=epoch||c->handle!=handle||c->base!=base||c->modelIndex!=index){
-   forgetExtended();c=std::make_shared<const ExtendedCandidate>(ExtendedCandidate{epoch,handle,base,index});
-   std::atomic_store(&extendedCandidate,c);extendedObservation.store(true,std::memory_order_release);
-  }
-  const auto now=std::uint64_t(GetTickCount64());candidateTick=now;
-  auto proof=std::atomic_load(&extendedProof);
-  return proof&&proof->candidate==c&&identitypolicy::recent(now,proof->tick,2000);
- }catch(...){forgetExtended();return false;}
-}
 inline void clearActorDiagnostic() noexcept {
  identityMask=0;observedModelIndex=observedTeam=observedHealth=observedLife=observedDormant=missingField;
 }
@@ -69,8 +44,7 @@ inline std::atomic<bool> recoverySuspended{false};
 inline bool effectiveEnabled() noexcept {return !recoverySuspended.load(std::memory_order_acquire)&&std::atomic_load(&options)->enabled;}
 inline std::atomic<CompatibilityMode> frameCompatibility{CompatibilityMode::Off};
 inline std::atomic<presentation::Path> frameDrawPath{presentation::Path::Native};
-inline void clear(bool keepExtended=false) noexcept{
- if(!keepExtended)forgetExtended();
+inline void clear() noexcept{
  frameDrawPath=presentation::Path::Native;
  if(validatedLocal.exchange(false)){viewcompat::reset();++cosmeticGeneration;}
  nativecamera::resetDecision();worldBodyActive=false;currentHandle=0xffffffffu;currentEpoch=0;localBase=0;localTick=0;flagsOffset=-1;originOffset=-1;velocityOffset=-1;probeShoulder=-1;actionOffset=-1;
@@ -196,7 +170,7 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
  const auto mask=identitypolicy::actor(actor!=nullptr,actor&&actor->className=="CTerrorPlayer",team,health,life,dormant);
  const auto kind=identitypolicy::model(model);
  identityMask=mask;
- if(mask||kind==identitypolicy::Model::Missing||kind==identitypolicy::Model::Invalid){
+ if(mask||!identitypolicy::eligible(kind)){
   identityStage=mask?"actor-rejected":kind==identitypolicy::Model::Missing?"model-field-missing":"model-index-invalid";
   if(identitypolicy::incomplete(mask,kind)||(!mask&&kind==identitypolicy::Model::Invalid))retryIdentity(camera.tick,camera.epoch);
   clear();status=u8"本机身份或模型数据未通过：请查看运行诊断";return;
@@ -209,13 +183,9 @@ inline void onFrame(const dango::GameCameraFrame& camera,bool freeCameraRequeste
     !entry.entity||entry.serial!=(handle>>12)){
   identityStage="serial-rejected";clear();status=u8"实体 handle/serial 未通过";return;
  }
- if(kind==identitypolicy::Model::ExtendedCandidate){
-  if(!identitypolicy::ready(kind,extendedReady(camera.epoch,handle,entry.entity,*model))){
-   identityStage="extended-awaiting-native-model";
-   clear(true);status=u8"扩展模型索引：等待原生绘制证据";return;
-  }
- }else forgetExtended();
- identityStage=kind==identitypolicy::Model::ExtendedCandidate?"extended-verified":"ordinary-verified";
+ // The signed index is a presence check, not a model metadata check.
+ // Keep the existing local entity, native visibility and Studio validation.
+ identityStage=kind==identitypolicy::Model::Extended?"extended-index-accepted":"ordinary-verified";
  // FreeCamera moves only the camera. The verified local player remains a
  // real networked CTerrorPlayer at its original position. Do not classify
  // detached camera distance as third-person view.

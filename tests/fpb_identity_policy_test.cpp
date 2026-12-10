@@ -11,12 +11,12 @@ int main(){
  assert(actor(false,false,{},{},{},{})==NoRecord);
  assert(model({})==Model::Missing);
  assert(model(0)==Model::Invalid&&model(-1)==Model::Invalid);
- assert(model(-2)==Model::ExtendedCandidate&&model(-32768)==Model::ExtendedCandidate);
+ assert(model(-2)==Model::Extended&&model(-32768)==Model::Extended);
  assert(model(42)==Model::Ordinary);
- assert(!ready(Model::Missing,true)&&!ready(Model::Invalid,true));
- assert(!ready(Model::ExtendedCandidate,false)&&ready(Model::ExtendedCandidate,true));
- assert(ready(Model::Ordinary,false));
+ assert(!eligible(Model::Missing)&&!eligible(Model::Invalid));
+ assert(eligible(Model::Extended)&&eligible(Model::Ordinary));
+ // Every signed 16-bit input is accepted except the two reserved values.
+ for(int i=-32768;i<=32767;++i)assert(eligible(model(i))==(i!=0&&i!=-1));
  assert(incomplete(TeamMissing,Model::Ordinary)&&incomplete(0,Model::Missing));
  assert(!incomplete(Dead,Model::Ordinary));
- assert(recent(2000,1,2000)&&!recent(2002,1,2000)&&!recent(1,2,2000)&&!recent(1,0,2000));
 }

@@ -138,7 +138,6 @@ inline bool action(std::uintptr_t id){
 inline void drawStudio(const void* info,Matrix3x4* bones,const dango::Vec3& origin,
                   int studioFlags,void* context,modules::StudioNext next){
   // No model metadata, pointer reads or pose processing while FPB is off.
-  if(firstperson::effectiveEnabled()&&firstperson::wantsExtendedObservation())firstperson::effects::observeExtended(info,bones,studioFlags);
   if(!firstperson::effectiveEnabled()||
      firstperson::frameDrawPath.load(std::memory_order_acquire)==firstperson::presentation::Path::Native){
    next(context,bones,origin);return;
