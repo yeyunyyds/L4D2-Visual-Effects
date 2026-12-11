@@ -23,6 +23,25 @@ inline std::atomic<const char*> offsetStatus{u8"位置偏移为零"};
 inline std::atomic<const char*> headStatus{u8"头部分支隐藏关闭"},armStatus{u8"双臂分支隐藏关闭"};
 inline std::atomic<unsigned long> headHidden{0},headRejected{0},armsHidden{0},armsRejected{0};
 inline std::atomic<unsigned long> dynamicApplied{0},dynamicRejected{0},sameFrameCamera{0},liveCameraRejected{0};
+// Cumulative full-presentation pose samples; no extra engine queries.
+inline std::atomic<std::uint64_t> poseGood{0},poseBad{0},poseMissing{0},poseHeaderBad{0},poseReadBad{0},poseNonfinite{0};
+inline std::atomic<int> poseLastBadBone{-1};
+inline std::atomic<const char*> poseLastFailure{"none"};
+enum class PoseFailure { None, MissingBones, Header, Read, Nonfinite };
+inline void recordPose(PoseFailure failure,int bone) noexcept {
+ if(failure==PoseFailure::None){poseGood.fetch_add(1,std::memory_order_relaxed);return;}
+ const char* label="unknown";
+ switch(failure){
+  case PoseFailure::MissingBones: label="missing-bones";poseMissing.fetch_add(1,std::memory_order_relaxed);break;
+  case PoseFailure::Header: label="header";poseHeaderBad.fetch_add(1,std::memory_order_relaxed);break;
+  case PoseFailure::Read: label="read";poseReadBad.fetch_add(1,std::memory_order_relaxed);break;
+  case PoseFailure::Nonfinite: label="nonfinite";poseNonfinite.fetch_add(1,std::memory_order_relaxed);break;
+  default: break;
+ }
+ poseLastBadBone.store(bone,std::memory_order_relaxed);
+ poseLastFailure.store(label,std::memory_order_relaxed);
+ poseBad.fetch_add(1,std::memory_order_relaxed);
+}
 inline std::atomic<unsigned long> cameraGraceApplied{0},cameraGraceDenied{0},dynamicGraceApplied{0};
 inline std::atomic<unsigned long> secondaryPassBypassed{0},shadowDepthOriginal{0};
 inline std::atomic<const char*> dynamicStatus{u8"动态定位关闭"},dynamicSource{"unavailable"};
@@ -192,13 +211,14 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
   poseStatus=u8"当前绘制无需姿态修改";
   original(bones,origin);return;
  }
- bool ready=false;
- if(bones&&studio&&studio->count>0&&studio->count<=256&&
-    source_entities::reader.read(std::uint32_t(std::uintptr_t(bones)),temporary,studio->count*sizeof(visual::Matrix3x4))){
-  ready=true;
-  for(unsigned i=0;i<studio->count;++i)
-   if(!parts::matrixValid(temporary[i])){ready=false;break;}
- }
+ PoseFailure poseFailure=PoseFailure::None;
+ int badBone=-1;
+ if(!bones)poseFailure=PoseFailure::MissingBones;
+ else if(!studio||studio->count==0||studio->count>256)poseFailure=PoseFailure::Header;
+ else if(!source_entities::reader.read(std::uint32_t(std::uintptr_t(bones)),temporary,studio->count*sizeof(visual::Matrix3x4)))poseFailure=PoseFailure::Read;
+ else for(unsigned i=0;i<studio->count;++i)
+  if(!parts::matrixValid(temporary[i])){poseFailure=PoseFailure::Nonfinite;badBone=int(i);break;}
+ const bool ready=poseFailure==PoseFailure::None;
  poseStatus=ready?u8"骨骼矩阵已验证":
      !bones?u8"本次绘制缺少骨骼矩阵":
      !studio?u8"等待有效 Studio 模型数据":u8"骨骼矩阵读取或校验失败";
@@ -329,6 +349,7 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
  // isolated Studio callback. Secondary camera passes returned above.
  bool deferManual=false;
  if(wantDynamic){
+  recordPose(poseFailure,badBone);
   dynamic::Result resolved{};
   int candidateAnchor=-1;
   const auto realFrame=source_camera::renderBegins.load();

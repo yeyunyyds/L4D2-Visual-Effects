@@ -1,10 +1,29 @@
 #pragma once
 #include "first_person_recovery_policy.hpp"
+#include "fpb_pose_retry_policy.hpp"
 #include "first_person_body_effects.hpp"
 namespace visual::firstperson::recovery {
 inline Policy policy; // Source game callback only
+inline PoseRetry posePolicy;
+inline std::uint32_t poseHandle=0xffffffffu;
+inline std::uint64_t poseTick=0,posePrevGood=0,posePrevBad=0;
+inline std::atomic<unsigned> poseRetries{0},poseExhausted{0};
+inline void interruptPose() noexcept {poseTick=0;posePolicy.interrupt();}
+inline PoseAction pollPose(const dango::GameCameraFrame& frame) noexcept {
+ const auto handle=currentHandle.load();
+ if(handle!=poseHandle){poseHandle=handle;posePolicy=PoseRetry{};poseTick=0;}
+ if(poseTick&&frame.tick>=poseTick&&frame.tick-poseTick<PoseRetry::WindowMs)return PoseAction::None;
+ const auto good=effects::poseGood.load(std::memory_order_relaxed),bad=effects::poseBad.load(std::memory_order_relaxed);
+ auto action=PoseAction::None;
+ if(poseTick&&frame.tick>=poseTick&&good>=posePrevGood&&bad>=posePrevBad)
+  action=posePolicy.sample(frame.tick-poseTick,good-posePrevGood,bad-posePrevBad);
+ else posePolicy.interrupt();
+ poseTick=frame.tick;posePrevGood=good;posePrevBad=bad;
+ return action;
+}
 inline void beginFrame(std::uint32_t epoch) noexcept {
  if(policy.beginEpoch(epoch)){
+  posePolicy=PoseRetry{};poseHandle=0xffffffffu;poseTick=0;
   if(recoverySuspended.exchange(false,std::memory_order_acq_rel))
    source_camera::log("FPB_RECOVERY map changed: runtime suspension cleared");
  }
@@ -22,17 +41,34 @@ inline void resetLocal() noexcept {
   "FPB_RECOVERY reset: native restore not verified; existing gate safety rules retained");
 }
 inline void afterFrame(const dango::GameCameraFrame& frame,bool freeCamera) {
- if(policy.suspended)return;
+ if(policy.suspended){interruptPose();return;}
  const auto cfg=std::atomic_load(&options);
  // Cheap interruption guards even between healthy 1 Hz polls.
  if(!cfg->enabled||!cfg->dynamicAnchor||!cfg->autoRecovery||freeCamera||
     !frame.active||!validatedLocal.load()||!native::active.load()||
     frameDrawPath.load()!=presentation::Path::Full||
     (!compositePolicy(cfg->compatibilityMode)&&probeShoulder.load()!=0)||currentEpoch.load()!=frame.epoch){
-  policy.interrupt();return;
+  policy.interrupt();interruptPose();return;
  }
- if(!policy.due(frame.tick))return;
+ // Only count uninterrupted, confirmed first-person intervals. Do not
+ // mistake native views, mixed valid draws or inactivity for a pose fault.
  const bool recognized=bool(effects::activeModel());
+ if(recognized&&viewcompat::mode.load()==viewcompat::Mode::First){
+  const auto poseAction=pollPose(frame);
+  if(poseAction==PoseAction::Retry){
+   dango::CameraPose pose{};
+   auto origin=viewcompat::freshLocalOrigin(localBase.load());
+   if(dango::cameraPose(frame,pose)&&viewcompat::classify(pose,origin,std::nullopt).evidence==viewcompat::Mode::First){
+    ++poseRetries;source_camera::log("FPB_POSE_RECOVERY retry: continuous invalid full-view poses; requesting existing local reset");
+    interruptPose();policy.interrupt();resetLocal();return;
+   }
+   // No independent near-eye evidence: do not consume the retry.
+   posePolicy.attempted=false;interruptPose();
+  }else if(poseAction==PoseAction::Exhausted){
+   ++poseExhausted;source_camera::log("FPB_POSE_RECOVERY exhausted: keeping original pose on invalid draws");
+  }
+ }else interruptPose();
+ if(!policy.due(frame.tick))return;
  bool first=false;
  if(!recognized){
   // Only suspect draws pay for independent geometry; do not commit a mode

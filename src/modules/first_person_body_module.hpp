@@ -47,7 +47,7 @@ if(id==860){auto s=std::atomic_load(&visual::firstperson::options);return "\"第
   return "\"第一人称身体 · 动态锚点\" {"+
    item(s->dynamicAnchor?u8"动态身体定位：[开]":u8"动态身体定位：[关]",887)+
    item(s->autoRecovery?u8"定位异常自动恢复：[开]":u8"定位异常自动恢复：[关]",897)+
-   row(firstperson::recoverySuspended.load()?u8"自动恢复：本图已暂停，下次进图恢复":u8"自动恢复：5秒未识别重置，再失败暂停")+
+   row(firstperson::recoverySuspended.load()?u8"自动恢复：本图已暂停，下次进图恢复":u8"自动恢复：未识别或持续姿态异常时尝试恢复")+
    item(s->followCameraYaw?u8"胸肩朝向跟随视角：[开]":u8"胸肩朝向跟随视角：[关]",888)+
    row(u8"本机 MOD："+modelName)+row(saved)+
    row(u8"眼位失效回退高度："+value(s->fallbackEyeHeight))+
@@ -88,6 +88,8 @@ if(id==860){auto s=std::atomic_load(&visual::firstperson::options);return "\"第
   row("Shadow-depth draws with native pose: "+std::to_string(visual::firstperson::effects::shadowDepthOriginal.load()))+
   row(std::string(u8"模型：")+visual::firstperson::effects::modelStatus.load())+
   row(std::string(u8"姿态：")+visual::firstperson::effects::poseStatus.load())+
+  row(std::string("Pose last failure: ")+firstperson::effects::poseLastFailure.load()+" bone="+std::to_string(firstperson::effects::poseLastBadBone.load()))+
+  row("Pose retries/exhausted: "+std::to_string(firstperson::recovery::poseRetries.load())+"/"+std::to_string(firstperson::recovery::poseExhausted.load()))+
   row(visual::firstperson::effects::dynamicStatus.load())+row(visual::firstperson::effects::dynamicSource.load())+
   row(visual::firstperson::effects::headStatus.load())+row(visual::firstperson::effects::armStatus.load())+
   row(visual::firstperson::effects::offsetStatus.load())+
@@ -204,6 +206,16 @@ inline modules::Module create(){
    " shifted="+std::to_string(firstperson::effects::shifted.load())+
    " aligned="+std::to_string(firstperson::effects::dynamicApplied.load())+
    " rejected="+std::to_string(firstperson::effects::dynamicRejected.load())+
+   " poseGood="+std::to_string(firstperson::effects::poseGood.load())+
+   " poseBad="+std::to_string(firstperson::effects::poseBad.load())+
+   " poseMissing="+std::to_string(firstperson::effects::poseMissing.load())+
+   " poseHeaderBad="+std::to_string(firstperson::effects::poseHeaderBad.load())+
+   " poseReadBad="+std::to_string(firstperson::effects::poseReadBad.load())+
+   " poseNonfinite="+std::to_string(firstperson::effects::poseNonfinite.load())+
+   " poseLastFailure="+firstperson::effects::poseLastFailure.load()+
+   " poseLastBadBone="+std::to_string(firstperson::effects::poseLastBadBone.load())+
+   " poseRetries="+std::to_string(firstperson::recovery::poseRetries.load())+
+   " poseExhausted="+std::to_string(firstperson::recovery::poseExhausted.load())+
    " suspended="+std::to_string(firstperson::recoverySuspended.load())+
    " dynamic="+firstperson::effects::dynamicSource.load();
   if(cfg->enabled&&firstperson::nativePolicy(cfg->compatibilityMode)){
