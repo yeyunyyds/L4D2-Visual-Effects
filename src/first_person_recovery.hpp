@@ -52,8 +52,14 @@ inline void afterFrame(const dango::GameCameraFrame& frame,bool freeCamera) {
  }
  // Only count uninterrupted, confirmed first-person intervals. Do not
  // mistake native views, mixed valid draws or inactivity for a pose fault.
+ const bool firstView=viewcompat::mode.load()==viewcompat::Mode::First;
+ if(!firstView)interruptPose();
+ const bool poseDue=firstView&&(!poseTick||frame.tick<poseTick||frame.tick-poseTick>=PoseRetry::WindowMs||poseHandle!=currentHandle.load());
+ const bool recognitionDue=policy.due(frame.tick);
+ if(!poseDue&&!recognitionDue)return;
  const bool recognized=bool(effects::activeModel());
- if(recognized&&viewcompat::mode.load()==viewcompat::Mode::First){
+ if(!recognized)interruptPose();
+ if(recognized&&poseDue){
   const auto poseAction=pollPose(frame);
   if(poseAction==PoseAction::Retry){
    dango::CameraPose pose{};
@@ -67,8 +73,8 @@ inline void afterFrame(const dango::GameCameraFrame& frame,bool freeCamera) {
   }else if(poseAction==PoseAction::Exhausted){
    ++poseExhausted;source_camera::log("FPB_POSE_RECOVERY exhausted: keeping original pose on invalid draws");
   }
- }else interruptPose();
- if(!policy.due(frame.tick))return;
+ }
+ if(!recognitionDue)return;
  bool first=false;
  if(!recognized){
   // Only suspect draws pay for independent geometry; do not commit a mode
