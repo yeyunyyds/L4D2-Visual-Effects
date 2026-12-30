@@ -21,7 +21,8 @@ inline void __fastcall hook(void* self,void*,const Setup& info){
   ++views;
   const auto body=localBase.load()+4u;
   effects::Context ctx;
-  if(!effects::select(body,ctx)||ctx.plan!=presentation::Path::Full||!ctx.options->suppressShadow)return;
+  if(probeShoulder.load()==1||!effects::select(body,ctx)||ctx.plan!=presentation::Path::Full||!ctx.options->suppressShadow)return;
+  if(readAction(ctx.base,actionOffset.load())==1)return;
   auto* list=info.list;
   MEMORY_BASIC_INFORMATION region{};
   if(!VirtualQuery(list,&region,sizeof(region))||region.State!=MEM_COMMIT||

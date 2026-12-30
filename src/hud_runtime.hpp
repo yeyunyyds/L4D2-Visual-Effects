@@ -112,8 +112,8 @@ inline void created(IDirect3DDevice9* d){
  visual::lifetime::Guard guard;if(!guard||!d)return;
  const l4npresent::Client client{sizeof(l4npresent::Client),l4npresent::Version,l4npresent::Visual,nullptr,&enter,&leave,&prepare,&draw,&finish,&deviceCreated,&beforeReset,&afterReset};
  auto hr=endpoint.connect(client,d);
- if(SUCCEEDED(hr))diagnostics::write(endpoint.host?"Present Broker V1: HOST Visual":"Present Broker V1: CLIENT Visual");
- else {paintStatus="Present Broker unavailable; native Present retained";diagnostics::write("Present Broker V1: Visual attach failed, no competing hook installed");}
+ if(SUCCEEDED(hr))diagnostics::write(endpoint.host?"Present Broker V2: HOST Visual":"Present Broker V2: CLIENT Visual");
+ else {paintStatus="Present Broker unavailable; native Present retained";diagnostics::write("Present Broker V2: Visual attach failed, no competing hook installed");}
 }
 inline bool disconnect(bool wait=true){
  if(!wait)return SUCCEEDED(endpoint.disconnect());
