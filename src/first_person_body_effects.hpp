@@ -239,7 +239,7 @@ template<class Original> inline void draw(const void* info,visual::Matrix3x4* bo
   original(bones,origin);return;
  }
  const bool observedFirst=measuredCamera&&measured.view.evidence==viewcompat::Mode::First;
- const bool secondaryPass=measuredCamera&&mainView.isSecondary(
+ const bool secondaryPass=measuredCamera&&!nativeDraw.native&&mainView.isSecondary(
       committedFirst,passShoulder,measured.originKnown,
       measured.view.horizontal,measured.view.eyeHeight,measuredPose.eye,
       ctx.camera->epoch,ctx.handle,studio->checksum,wallNow,measured.flags);

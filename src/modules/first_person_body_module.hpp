@@ -36,6 +36,7 @@ if(id==860){auto s=std::atomic_load(&visual::firstperson::options);return "\"第
   std::string saved=p?u8"本MOD校准已保存":u8"本MOD没有单独校准";
   return "\"第一人称身体 · 动态锚点\" {"+
    item(s->dynamicAnchor?u8"动态身体定位：[开]":u8"动态身体定位：[关]",887)+
+   item(s->suppressShadow?u8"抑制自身实时投影：[开]":u8"抑制自身实时投影：[关]",898)+
    item(s->autoRecovery?u8"定位异常自动恢复：[开]":u8"定位异常自动恢复：[关]",897)+
    row(firstperson::recoverySuspended.load()?u8"自动恢复：本图已暂停，下次进图恢复":u8"自动恢复：5秒未识别重置，再失败暂停")+
    item(s->followCameraYaw?u8"胸肩朝向跟随视角：[开]":u8"胸肩朝向跟随视角：[关]",888)+
@@ -99,7 +100,7 @@ inline bool action(std::uintptr_t id){
   }else saveMessage=u8"没有可更新的当前MOD校准";
   return true;
  }
- if((id>=876&&id<=893)||id==897){
+ if((id>=876&&id<=893)||id==897||id==898){
   auto s=*std::atomic_load(&visual::firstperson::options);
   if(visual::firstperson::adjust(s,id)){
    std::atomic_store(&visual::firstperson::options,std::make_shared<const visual::firstperson::Settings>(s));

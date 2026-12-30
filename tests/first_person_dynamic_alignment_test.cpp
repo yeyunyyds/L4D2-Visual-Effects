@@ -71,6 +71,10 @@ int main(){
  camera.eye.x=0;
  auto firstValid=compute(rig,anchor,bones,camera,options,nullptr,1,123,1116,rejected);
  assert(firstValid.ok&&std::abs(firstValid.translation.x-20)<.001f);
+ camera.eye.x=13;
+ auto fast=compute(rig,anchor,bones,camera,options,nullptr,1,123,1119,rejected);
+ assert(fast.ok&&std::abs(fast.translation.x-33)<.001f);
+ camera.eye.x=0;
  options.forward=0;
  // Missing/invalid compiled eye -> inverse bind fallback to head.
  rig.eyeLocal={0,0,200};

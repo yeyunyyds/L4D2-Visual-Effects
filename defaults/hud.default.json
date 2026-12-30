@@ -47,6 +47,7 @@
   },
   "firstPersonBody": {
     "dynamicAnchor": true,
+    "suppressShadow": true,
     "autoRecovery": true,
     "enabled": false,
     "fallbackEyeHeight": 5,

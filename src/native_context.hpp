@@ -91,7 +91,7 @@ inline DrawSample sample(uint32_t epoch,GameCameraFrame& frame,CameraPose& pose)
   if(!legacy())return {};
   ++comparisons;const bool same=agrees(v.pose,pose);if(!same)++disagreements;
   policy.observe(token,same);status=policy.blocked?"fallback: native mismatch":policy.trusted()?"native view qualified":"shadow comparison";
-  return {true,false,false};
+  return {true,false,same&&policy.trusted()};
  }
  frame={};frame.active=1;frame.epoch=epoch;frame.tick=GetTickCount64();pose=v.pose;++nativeSamples;return {true,false,true};
 }

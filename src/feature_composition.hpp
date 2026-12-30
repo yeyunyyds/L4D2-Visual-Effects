@@ -5,6 +5,7 @@
 #include "modules/rock_module.hpp"
 #include "modules/first_person_body_module.hpp"
 #include "modules/free_camera_module.hpp"
+#include "first_person_shadow.hpp"
 namespace visual::features {
 inline modules::Host& host(){static modules::Host instance;return instance;}
 inline void prepareRender(){
@@ -23,8 +24,8 @@ inline void publishObservers(){
  render::modelObserver=active&&render::engineObserverBound.load()?&tank::observeModel:nullptr;
  render::studioObserver=active?&tank::observeStudio:nullptr;
 }
-inline void finishRender(){publishBodyDecorator();publishObservers();}
-inline void disconnectRender(){render::modelObserver=nullptr;render::studioObserver=nullptr;render::studioDecorator=nullptr;}
+inline void finishRender(){firstperson::shadow::sync(firstperson::effectiveEnabled()&&std::atomic_load(&firstperson::options)->suppressShadow);publishBodyDecorator();publishObservers();}
+inline void disconnectRender(){firstperson::shadow::sync(false);render::modelObserver=nullptr;render::studioObserver=nullptr;render::studioDecorator=nullptr;}
 inline void install(){
  auto& h=host();
  // Only core features; legacy deformation/stretch settings have no runtime consumers.

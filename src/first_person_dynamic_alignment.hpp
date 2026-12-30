@@ -106,8 +106,8 @@ struct Track {
  std::string model;
  std::uint64_t tick=0;
  bool active=false,bootstrapped=false;
- Vec3 lastEye{},filtered{},bootstrap{};
- void reset(){active=false;bootstrapped=false;tick=0;model.clear();filtered={};}
+ Vec3 lastEye{},bootstrap{};
+ void reset(){active=false;bootstrapped=false;tick=0;model.clear();}
 };
 struct Result {bool ok=false,usedBootstrap=false;Vec3 translation{};float yawRadians=0;const char* source="unavailable";};
 inline Result compute(const StudioPose& studio,const Rig& rig,const Matrix3x4* bones,
@@ -160,23 +160,14 @@ inline Result compute(const StudioPose& studio,const Rig& rig,const Matrix3x4* b
  const auto targetAnchor=camera.eye-worldEyeOffset+bodySpace(cameraFront,cameraRight,userF,userR,userZ);
  const auto raw=targetAnchor-anchor;
  if(!valid(raw)||dango::length(raw)>96.f)return out;
- const std::uint64_t dt=reset?0:tick-track.tick;
- auto filtered=reset?raw:track.filtered;
- if(dt>0){
-  // Horizontal-only damping avoids jitter; jump/landing Z must never lag.
-  const float alpha=1.f-std::exp(-float(std::min<std::uint64_t>(dt,100))/18.f);
-  filtered.x+=(raw.x-filtered.x)*alpha;
-  filtered.y+=(raw.y-filtered.y)*alpha;
- }
- filtered.z=raw.z;
- if(!valid(filtered))return out;
+ // This translation cancels same-draw bone displacement, including prediction corrections.
  if(reset){
   track.model=key;track.epoch=epoch;track.handle=handle;
   track.active=true;track.bootstrapped=false;
  }
  if(out.usedBootstrap){track.bootstrap=relative;track.bootstrapped=true;}
- track.filtered=filtered;track.tick=tick;track.lastEye=camera.eye;
- out.ok=true;out.translation=filtered;
+ track.tick=tick;track.lastEye=camera.eye;
+ out.ok=true;out.translation=raw;
  return out;
 }
 // The original matrices remain untouched. Only render-local copies are altered.

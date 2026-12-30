@@ -1,3 +1,9 @@
+## 1.1.5-rc1 实机候选
+
+FPB 水平定位使用同帧校正。实时投影抑制仅影响第一人称本地身体。
+
+Present Broker V2 仅配合同代插件，支持单独使用。两个宿主先到先安装，固定转发入口在安装者退出后继续服务其他客户端。纯从端仅包含 vendor/present_broker/client.hpp，使用 l4npresent::Subscriber 和唯一 ID（3 起），在收到设备后接入，E_PENDING 时稍后重试。注销成功前必须保持回调有效。最多 32 个并发注册（含宿主）。
+
 # L4D2 Visual Effects
 
 面向《Left 4 Dead 2》的 **Windows x86 / L4N v2** 客户端视觉效果插件。插件及 DLL 名称均为 `L4D2Visual`。

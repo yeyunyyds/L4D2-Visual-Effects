@@ -1,6 +1,7 @@
 #include "first_person_body_config.hpp"
 #include "dango/json.hpp"
 #include <cassert>
+#include "first_person_shadow_policy.hpp"
 int main(){
  using nlohmann::json;using namespace visual::firstperson;
  const json empty=json::object();
@@ -21,6 +22,12 @@ int main(){
  assert(factory.forward==-13.f && factory.right==-1.f && factory.up==-1.f);
  assert(factory.hideHead&&factory.hideArms&&factory.dynamicAnchor&&factory.followCameraYaw&&factory.autoRecovery);
  assert(expected.autoRecovery);
+ assert(factory.suppressShadow&&adjust(factory,898)&&!factory.suppressShadow);
+ json savedShadow;writeSettings(savedShadow,factory);assert(!readSettings(savedShadow).suppressShadow);
+ assert(adjust(factory,898)&&factory.suppressShadow);
+ shadow::Entry list[]={{4,1},{5,2},{4,3},{6,4}};int count=4;
+ assert(shadow::exclude(list,count,4)&&count==2&&list[0].metadata==2&&list[1].metadata==4);
+ count=4097;assert(!shadow::exclude(list,count,4));
  assert(adjust(factory,897)&&!factory.autoRecovery);
  json recoveryConfig;writeSettings(recoveryConfig,factory);assert(!readSettings(recoveryConfig).autoRecovery);
  assert(adjust(factory,897)&&factory.autoRecovery);

@@ -28,7 +28,7 @@ bool cameraCaptureNeeded(){
  if(!visual::firstperson::native::restoredVerified.load()||
     visual::logging::periodicDebugEnabled()||visual::hudruntime::hud.isOpen()||
     visual::freecamera::requested.load()||visual::freecamera::externalSession.load()||
-    visual::firstperson::effectiveEnabled()||
+    visual::firstperson::effectiveEnabled()||visual::firstperson::shadow::installed.load()||
     source_entities::enabled.load()||std::atomic_load(&source_entities::followRequest)->enabled)return true;
  // Every remaining entity consumer declares its demand through the frozen host.
  return visual::features::host().needsEntities()||visual::features::host().needsCombat();
