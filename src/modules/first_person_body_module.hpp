@@ -7,6 +7,9 @@
 #include "../diagnostics.hpp"
 #include "../source_render.hpp"
 #include <cstdio>
+#include <fstream>
+#include <filesystem>
+#include <stdexcept>
 #include <optional>
 #include <string>
 #include <atomic>
@@ -18,16 +21,21 @@ using namespace visual::ui;
 inline std::string value(float number){char buffer[32]{};std::snprintf(buffer,sizeof(buffer),"%.1f",double(number));return buffer;}
 inline void note(const std::string& line){diagnostics::write(line);}
 inline std::optional<std::string> page(std::uintptr_t id){
- if(id!=860&&id!=863&&id!=864&&id!=865)return std::nullopt;
+ if(id!=860&&id!=863&&id!=864&&id!=865&&id!=866)return std::nullopt;
 if(id==860){auto s=std::atomic_load(&visual::firstperson::options);return "\"第一人称身体 · 设置\" {"+
   item(s->enabled?(firstperson::recoverySuspended.load()?u8"身体渲染：[本图暂停]":u8"身体渲染：[开]"):u8"身体渲染：[关]",861)+
   row(firstperson::status.load())+
   item(firstperson::compatibilityMenuLabel(s->compatibilityMode),886)+
-  item(s->hideHead?u8"头部骨骼隐藏：[开]":u8"头部骨骼隐藏：[关]",884)+
-  item(s->hideArms?u8"第三人称手臂隐藏：[开]":u8"第三人称手臂隐藏：[关]",885)+
+  item(u8"身体显示设置",866)+
   item(s->dynamicAnchor?u8"动态身体定位 [开] · 校准":u8"动态身体定位 [关] · 校准",865)+
   item(u8"模型位置 · 前后/左右/高度",863)+
   item(u8"运行状态与诊断",864)+item(u8"保存设置",101)+"}";}
+ if(id==866){auto s=std::atomic_load(&visual::firstperson::options);
+  return "\"第一人称身体 · 身体显示设置\" {"+
+  item(s->hideHead?u8"头部骨骼隐藏：[开]":u8"头部骨骼隐藏：[关]",884)+
+  item(s->hideArms?u8"第三人称手臂隐藏：[开]":u8"第三人称手臂隐藏：[关]",885)+
+  item(s->suppressShadow?u8"隐藏自身阴影：[开]":u8"隐藏自身阴影：[关]",898)+
+  item(u8"保存设置",101)+"}";}
  if(id==865){auto s=std::atomic_load(&visual::firstperson::options);
   auto model=visual::firstperson::effects::activeModel();
   std::string modelName=model?model->name:std::string(u8"尚未识别本机MOD");
@@ -36,7 +44,6 @@ if(id==860){auto s=std::atomic_load(&visual::firstperson::options);return "\"第
   std::string saved=p?u8"本MOD校准已保存":u8"本MOD没有单独校准";
   return "\"第一人称身体 · 动态锚点\" {"+
    item(s->dynamicAnchor?u8"动态身体定位：[开]":u8"动态身体定位：[关]",887)+
-   item(s->suppressShadow?u8"抑制自身实时投影：[开]":u8"抑制自身实时投影：[关]",898)+
    item(s->autoRecovery?u8"定位异常自动恢复：[开]":u8"定位异常自动恢复：[关]",897)+
    row(firstperson::recoverySuspended.load()?u8"自动恢复：本图已暂停，下次进图恢复":u8"自动恢复：5秒未识别重置，再失败暂停")+
    item(s->followCameraYaw?u8"胸肩朝向跟随视角：[开]":u8"胸肩朝向跟随视角：[关]",888)+
@@ -54,7 +61,7 @@ if(id==860){auto s=std::atomic_load(&visual::firstperson::options);return "\"第
   item(u8"前移 +"+value(s->step),876)+item(u8"后移 -"+value(s->step),877)+
   item(u8"右移 +"+value(s->step),878)+item(u8"左移 -"+value(s->step),879)+
   item(u8"抬高 +"+value(s->step),880)+item(u8"降低 -"+value(s->step),881)+
-  item(u8"调节步长："+value(s->step),882)+item(u8"重置模型位置",883)+item(u8"保存设置",101)+"}";}
+  item(u8"调节步长："+value(s->step),882)+item(u8"重置归零",883)+item(u8"恢复已保存位置",899)+item(u8"保存设置",101)+"}";}
  if(id==864){auto s=std::atomic_load(&visual::firstperson::options);
   return "\"第一人称身体 · 运行诊断\" {"+
   row(visual::firstperson::status.load())+
@@ -86,6 +93,20 @@ if(id==860){auto s=std::atomic_load(&visual::firstperson::options);return "\"第
  return std::nullopt;
 }
 inline bool action(std::uintptr_t id){
+ if(id==899){
+  try {
+   const auto path=diagnostics::path.parent_path()/L"hud.json";
+   nlohmann::json saved=nlohmann::json::object();
+   std::ifstream config(path);
+   if(config){config>>saved;if(!saved.is_object())throw std::runtime_error("Invalid HUD settings");}
+   else if(std::filesystem::exists(path))throw std::runtime_error("Cannot read HUD settings");
+   auto s=*std::atomic_load(&firstperson::options);
+   firstperson::restorePosition(s,firstperson::readSettings(saved));
+   std::atomic_store(&firstperson::options,std::make_shared<const firstperson::Settings>(std::move(s)));
+   saveMessage=u8"已恢复配置中的身体位置";
+  }catch(const std::exception& e){saveMessage=u8"读取配置失败，保留当前位置";note(e.what());}
+  return true;
+ }
  if(id==894||id==895){
   auto model=visual::firstperson::effects::activeModel();
   if(!model){saveMessage=u8"未识别到当前本机MOD；先进入游戏";return true;}

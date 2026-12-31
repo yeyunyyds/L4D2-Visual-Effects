@@ -27,7 +27,7 @@ struct Settings {
  bool enabled=false,hideHead=true,hideArms=true;
  CompatibilityMode compatibilityMode=CompatibilityMode::Off;
  // User-adjusted view preset, not a universal per-model calibration.
- bool suppressShadow=true,dynamicAnchor=true,followCameraYaw=true,autoRecovery=true;
+ bool suppressShadow=false,dynamicAnchor=true,followCameraYaw=true,autoRecovery=true;
  float forward=-13.f,right=-1.f,up=-1.f,step=1;
  float fallbackEyeHeight=5.f,yawTrim=0.f;
  std::vector<ModelProfile> modelProfiles;
@@ -129,6 +129,9 @@ template<class Json> void writeSettings(Json& root,const Settings& settings){
   {"forward",s.forward},{"right",s.right},
   {"up",s.up},{"step",s.step},{"fallbackEyeHeight",s.fallbackEyeHeight},
   {"yawTrim",s.yawTrim},{"modelProfiles",std::move(array)}};
+}
+inline void restorePosition(Settings& s,const Settings& saved) noexcept {
+ s.forward=saved.forward;s.right=saved.right;s.up=saved.up;
 }
 inline bool adjust(Settings& s,std::uintptr_t id){
  switch(id){

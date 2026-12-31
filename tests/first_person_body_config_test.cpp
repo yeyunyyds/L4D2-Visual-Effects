@@ -22,9 +22,11 @@ int main(){
  assert(factory.forward==-13.f && factory.right==-1.f && factory.up==-1.f);
  assert(factory.hideHead&&factory.hideArms&&factory.dynamicAnchor&&factory.followCameraYaw&&factory.autoRecovery);
  assert(expected.autoRecovery);
- assert(factory.suppressShadow&&adjust(factory,898)&&!factory.suppressShadow);
- json savedShadow;writeSettings(savedShadow,factory);assert(!readSettings(savedShadow).suppressShadow);
+ assert(!expected.suppressShadow&&!factory.suppressShadow);
  assert(adjust(factory,898)&&factory.suppressShadow);
+ json savedShadow;writeSettings(savedShadow,factory);assert(readSettings(savedShadow).suppressShadow);
+ assert(adjust(factory,898)&&!factory.suppressShadow);
+ writeSettings(savedShadow,factory);assert(!readSettings(savedShadow).suppressShadow);
  shadow::Entry list[]={{4,1},{5,2},{4,3},{6,4}};int count=4;
  assert(shadow::exclude(list,count,4)&&count==2&&list[0].metadata==2&&list[1].metadata==4);
  count=4097;assert(!shadow::exclude(list,count,4));
@@ -47,6 +49,11 @@ int main(){
  assert(adjust(cfg,886)&&cfg.compatibilityMode==CompatibilityMode::Hybrid);
  assert(adjust(cfg,876)&&cfg.forward==4.f);
  assert(adjust(cfg,883)&&cfg.forward==0&&cfg.right==0&&cfg.up==0);
+ const auto configured=readSettings(saved);const auto original=cfg;
+ restorePosition(cfg,configured);
+ assert(cfg.forward==3.f&&cfg.right==-2.f&&cfg.up==6.f);
+ assert(cfg.compatibilityMode==original.compatibilityMode&&cfg.hideHead==original.hideHead&&cfg.step==original.step);
+ restorePosition(cfg,readSettings(empty));assert(cfg.forward==-13.f&&cfg.right==-1.f&&cfg.up==-1.f);
  assert(adjust(cfg,882)&&cfg.step==5.f);
  assert(adjust(cfg,884)&&!cfg.hideHead);
  assert(adjust(cfg,885)&&!cfg.hideArms);
