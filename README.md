@@ -1,4 +1,4 @@
-## 1.1.5-rc1 实机候选
+## v1.1.5 更新
 
 FPB 水平定位使用同帧校正。实时阴影隐藏默认关闭，仅影响第一人称本地身体。在第一人称身体 → 身体显示设置中可单独控制头部、手臂与阴影隐藏。模型位置菜单可分别清零或恢复最近保存的前后、左右、高度；没有自定义配置时恢复默认位置。
 
@@ -8,9 +8,9 @@ Present Broker V2 仅配合同代插件，支持单独使用。两个宿主先�
 
 面向《Left 4 Dead 2》的 **Windows x86 / L4N v2** 客户端视觉效果插件。插件及 DLL 名称均为 `L4D2Visual`。
 
-**当前版本：v1.1.4。** [正式 Release](https://github.com/yeyunyyds/L4D2-Visual-Effects/releases/tag/v1.1.4) · [更新日志](docs/releases/v1.1.4.md) · [安装说明](docs/INSTALL.md) · [下载分支](https://github.com/yeyunyyds/L4D2-Visual-Effects/tree/zip)。
+**当前版本：v1.1.5。** [正式 Release](https://github.com/yeyunyyds/L4D2-Visual-Effects/releases/tag/v1.1.5) · [更新日志](docs/releases/v1.1.5.md) · [安装说明](docs/INSTALL.md) · [下载分支](https://github.com/yeyunyyds/L4D2-Visual-Effects/tree/zip)。
 
-v1.1.4 基于已验收的 RC5，聚焦核心功能、原生相机、按需观测及运行时精简。上一正式版 [v1.1.3](https://github.com/yeyunyyds/L4D2-Visual-Effects/releases/tag/v1.1.3) 保留供回退。
+支持 modelIndex = -2 等扩展模型。仍偶发身体错位，可尝试切换人称复位。搭配 DangoMusic 请同步升级到 1.2.3。
 
 上一正式版 v1.1.1： [下载正式安装包](https://github.com/yeyunyyds/L4D2-Visual-Effects/releases/tag/v1.1.1) · [安装说明](docs/INSTALL.md) · [更新日志](docs/releases/v1.1.1.md) · [对应源码](https://github.com/yeyunyyds/L4D2-Visual-Effects/tree/v1.1.1) · [下载分支](https://github.com/yeyunyyds/L4D2-Visual-Effects/tree/zip)。历史正式版 [v1.1.0](https://github.com/yeyunyyds/L4D2-Visual-Effects/releases/tag/v1.1.0)、[v1.0.0](https://github.com/yeyunyyds/L4D2-Visual-Effects/releases/tag/v1.0.0) 与 [v0.8.0](https://github.com/yeyunyyds/L4D2-Visual-Effects/releases/tag/v0.8.0) 保留供回退。
 
@@ -32,7 +32,7 @@ v1.1.4 基于已验收的 RC5，聚焦核心功能、原生相机、按需观测
 
 **FreeCamera** 可通过菜单直接切换；F6 绑定需要在菜单中单独开启，默认不占用 F6。三个 ClientMode Hook 在第一次实际请求 FreeCamera 时才安装，以后关闭时透传原生调用。第一人称武器隐藏与人物世界位置保持相互独立。菜单中的「运行数据与诊断」用于查看 Hook、运行阶段与计数。服务器环境下的鼠标转向卡顿曾有反馈，本版包含额外鼠标采样修复，但尚未取得修复后的服务器实机复验结论。
 
-FreeCamera 新增文字输入兼容（默认开），经过验证的文字焦点阻止移动及外部运镜误接管。匹配支持 Broker V1 的 DangoMusic 时，两个插件共享 Present 事务；不要求用户使用特定版本的 L4N。
+FreeCamera 新增文字输入兼容（默认开），经过验证的文字焦点阻止移动及外部运镜误接管。匹配支持 Broker V2 的 DangoMusic 时，两个插件共享 Present 事务；不要求用户使用特定版本的 L4N。
 
 本版支持 `freeCamera.hotkey` 字符串配置，可在 `hud.json` 中手动改为 `f7`、`p` 等；现有 `f6Binding` 继续控制是否启用快捷键，默认 F6、默认关闭。详见 [FreeCamera 配置说明](docs/FREE-CAMERA.md)。
 
@@ -42,13 +42,13 @@ FreeCamera 新增文字输入兼容（默认开），经过验证的文字焦点
 
 ## 安装与更新
 
-参见 [安装说明](docs/INSTALL.md)。从正式 Release 下载 `L4D2Visual-1.1.4.zip`，解压后得到 `bin/` 和 `README.md`，将 `bin/` 合并到游戏目录。**更新前完全退出游戏，备份 `L4D2Visual.dll` 和 `bin/neko/plugins/L4D2Visual/hud.json`**；不要替换游戏自带的 `studiorender.dll`。可保留旧配置；旧版形变、附属动画、Glow 和喷漆键不再生效。
+参见 [安装说明](docs/INSTALL.md)。从正式 Release 下载 `L4D2Visual-1.1.5.zip`，解压后得到 `bin/` 和 `README.md`，将 `bin/` 合并到游戏目录。**更新前完全退出游戏，备份 `L4D2Visual.dll` 和 `bin/neko/plugins/L4D2Visual/hud.json`**；不要替换游戏自带的 `studiorender.dll`。可保留旧配置；旧版形变、附属动画、Glow 和喷漆键不再生效。
 
 只支持明确校验过的 Windows x86 游戏模块；指纹不匹配时相关原生功能会拒绝执行。对于第三方插件、特殊模型、不同 DXVK/D3D9 环境，不承诺全面兼容。客户端 HUD 的射线/计时预测也不代表服务器的真实判定。**不对联机或 VAC 安全作保证**，请先在离线环境验收。
 
 ## 构建及发布状态
 
-`v1.1.4` 使用 GitHub Actions 从正式版本源码构建、验证并发布 Windows x86 安装包、配套源码 ZIP 和 SHA-256 校验文件；`main` 仍保留日常候选 CI。版本标签与安装包源码对应，历史 Release 不会覆盖。
+`v1.1.5` 使用 GitHub Actions 从正式版本源码构建、验证并发布 Windows x86 安装包、配套源码 ZIP 和 SHA-256 校验文件；`main` 仍保留日常候选 CI。版本标签与安装包源码对应，历史 Release 不会覆盖。
 
 ```sh
 ASAN_OPTIONS=detect_leaks=0 bash scripts/test.sh
@@ -56,7 +56,7 @@ CXX_X86=i686-w64-mingw32-g++-posix bash scripts/build-mingw.sh
 python3 scripts/package.py
 ```
 
-构建产物为 `build/L4D2Visual-1.1.4.zip`。源码、依赖许可与署名见 [LICENSE](LICENSE)、[NOTICE.md](NOTICE.md) 和 [v1.1.4 更新日志](docs/releases/v1.1.4.md)。安装包内的 README 附有完整许可内容。
+构建产物为 `build/L4D2Visual-1.1.5.zip`。源码、依赖许可与署名见 [LICENSE](LICENSE)、[NOTICE.md](NOTICE.md) 和 [v1.1.5 更新日志](docs/releases/v1.1.5.md)。安装包内的 README 附有完整许可内容。
 
 ## 设计与说明
 
